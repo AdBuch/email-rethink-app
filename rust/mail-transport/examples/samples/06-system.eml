@@ -1,0 +1,12 @@
+From: CI Server <noreply@ci.example>
+To: team@example.org
+Subject: Build #421 fehlgeschlagen
+Message-ID: <06-system@ci.example>
+Date: Sat, 05 Dec 2026 03:22:00 +0100
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Der Build #421 auf dem Branch main ist fehlgeschlagen.
+Pipeline: https://ci.example/builds/421
+
+Diese Mail wurde automatisch generiert. Bitte nicht antworten.

@@ -6,6 +6,7 @@
 //! - Zugangsdaten werden weder gespeichert noch geloggt,
 //! - Synchronisation über UIDVALIDITY + UID, nie über Sequenznummern.
 
+pub mod classify;
 mod imap;
 mod mime;
 mod tls;

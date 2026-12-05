@@ -24,3 +24,22 @@ Die Zertifikatsprüfung wird **nirgends abgeschaltet**. Die Test-CA wird nur üb
 ## Zugangsdaten
 
 Benutzer und Passwort in `compose.yaml` existieren nur in diesem lokalen Testserver. Keine echten Konten in Tests verwenden.
+
+## PoC (Proof of Concept)
+
+Der schnellste lauffähige Nachweis des Kernversprechens (automatische Abarbeitung
+in Pole Position vs. Ablage, Spez. 5.1/5.2):
+
+```sh
+# 1. Offline, ohne Docker – liest Beispieldateien und klassifiziert sie:
+cd rust/mail-transport && cargo run --example poc
+
+# 2. Ende-zu-Ende über echtes IMAPS gegen lokalen GreenMail-Testserver:
+tests/greenmail/poc.sh
+```
+
+Beide Modi nutzen dieselben Beispieldateien (`rust/mail-transport/examples/samples/*.eml`)
+und drucken dieselbe Auswertung: Pole Position (Wichtig/Rechnung/Ticket) mit
+"Warum hier?"-Begründung vs. Ablage (Newsletter/Code/Systemmail). Der GreenMail-Modus
+spielt die Beispieldateien per IMAP APPEND in den Testserver ein und liest sie über
+die produktive Transport-API (`fetch_inbox`/`fetch_body`) zurück.
