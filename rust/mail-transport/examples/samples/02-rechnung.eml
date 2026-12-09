@@ -1,0 +1,24 @@
+From: Sunrise Rechnungen <rechnung@sunrise.example>
+To: me@example.org
+Subject: Ihre Rechnung Nr. 2026-118
+Message-ID: <02-rechnung@sunrise.example>
+Date: Sat, 05 Dec 2026 08:00:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="rechnungsgrenze"
+
+--rechnungsgrenze
+Content-Type: text/plain; charset=utf-8
+
+Guten Tag
+
+anbei Ihre Rechnung Nr. 2026-118.
+Betrag: CHF 59.90
+Fällig am: 05.12.2026
+
+--rechnungsgrenze
+Content-Type: application/pdf; name="rechnung-2026-118.pdf"
+Content-Disposition: attachment; filename="rechnung-2026-118.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoK
+--rechnungsgrenze--

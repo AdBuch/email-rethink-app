@@ -1,0 +1,23 @@
+From: Swiss <info@swiss.example>
+To: me@example.org
+Subject: Buchungsbestätigung LX1234
+Message-ID: <05-ticket@swiss.example>
+Date: Sat, 05 Dec 2026 07:15:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="ticketgrenze"
+
+--ticketgrenze
+Content-Type: text/plain; charset=utf-8
+
+Guten Tag
+
+Ihre Buchungsbestätigung für den Flug LX1234 am 12.12.2026.
+Buchungsnummer: ABC123
+
+--ticketgrenze
+Content-Type: application/vnd.apple.pkpass; name="boarding-pass.pkpass"
+Content-Disposition: attachment; filename="boarding-pass.pkpass"
+Content-Transfer-Encoding: base64
+
+UEsDBBQAAAAIA
+--ticketgrenze--
