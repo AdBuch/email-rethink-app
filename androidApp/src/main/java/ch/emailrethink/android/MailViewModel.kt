@@ -181,7 +181,13 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                mutableScreen.value = inbox.copy(refreshing = false, error = describe(failure))
+                mutableScreen.update { shown ->
+                    when (shown) {
+                        is Screen.Inbox -> shown.copy(refreshing = false, error = describe(failure))
+                        is Screen.Message -> shown.copy(inbox = shown.inbox.copy(refreshing = false, error = describe(failure)))
+                        else -> shown
+                    }
+                }
                 return@launch
             }
             mutableScreen.update { shown ->
