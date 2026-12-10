@@ -1,11 +1,12 @@
 package ch.emailrethink.transport
 
+import ch.emailrethink.transport.rust.HeaderSignals as RustHeaderSignals
 import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
 import ch.emailrethink.transport.rust.fetchBody as rustFetchBody
 import ch.emailrethink.transport.rust.fetchInbox as rustFetchInbox
 
-/** Android-Adapter: delegiert an den gemeinsamen Rust-Kern (UniFFI, ADR-006). */
+/** JVM-Adapter für Android und Desktop: delegiert an den gemeinsamen Rust-Kern (UniFFI, ADR-006). */
 class RustMailTransport : MailTransport {
     override suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int): InboxSnapshot =
         translatingErrors {
@@ -22,6 +23,10 @@ class RustMailTransport : MailTransport {
                         internalDateEpochSeconds = it.internalDateEpochSeconds,
                         messageId = it.messageId,
                         seen = it.seen,
+                        signals = HeaderSignals(
+                            it.signals.listUnsubscribe, it.signals.listId, it.signals.precedence,
+                            it.signals.autoSubmitted, it.signals.attachmentNames,
+                        ),
                     )
                 },
             )

@@ -30,6 +30,11 @@ CREATE TABLE message (
   received_at INTEGER,
   is_read INTEGER NOT NULL DEFAULT 0,
   snippet TEXT,
+  list_unsubscribe TEXT,
+  list_id TEXT,
+  precedence TEXT,
+  auto_submitted TEXT,
+  attachment_names TEXT NOT NULL DEFAULT '',
   UNIQUE(folder_id, remote_uid)
 );
 
@@ -38,6 +43,15 @@ CREATE TABLE message_body (
   text_content TEXT,
   html_content TEXT,
   fetched_at INTEGER NOT NULL
+);
+
+CREATE TABLE mail_classification (
+  message_id TEXT NOT NULL PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  extracted_code TEXT,
+  on_pole INTEGER NOT NULL,
+  rules_version INTEGER NOT NULL
 );
 
 CREATE INDEX message_by_folder_uid ON message(folder_id, remote_uid DESC);
@@ -99,8 +113,8 @@ deleteVanishedMessages:
 DELETE FROM message WHERE folder_id = ? AND remote_uid >= ? AND remote_uid NOT IN ?;
 
 upsertMessage:
-INSERT INTO message(id, folder_id, remote_uid, message_id_header, sender, sender_address, subject, sent_at, received_at, is_read, snippet)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO message(id, folder_id, remote_uid, message_id_header, sender, sender_address, subject, sent_at, received_at, is_read, snippet, list_unsubscribe, list_id, precedence, auto_submitted, attachment_names)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   message_id_header = excluded.message_id_header,
   sender = excluded.sender,
@@ -108,7 +122,12 @@ ON CONFLICT(id) DO UPDATE SET
   subject = excluded.subject,
   sent_at = excluded.sent_at,
   received_at = excluded.received_at,
-  is_read = excluded.is_read;
+  is_read = excluded.is_read,
+  list_unsubscribe = excluded.list_unsubscribe,
+  list_id = excluded.list_id,
+  precedence = excluded.precedence,
+  auto_submitted = excluded.auto_submitted,
+  attachment_names = excluded.attachment_names;
 
 selectBody:
 SELECT * FROM message_body WHERE message_id = ?;
@@ -120,3 +139,20 @@ ON CONFLICT(message_id) DO UPDATE SET
   text_content = excluded.text_content,
   html_content = excluded.html_content,
   fetched_at = excluded.fetched_at;
+
+
+selectClassification:
+SELECT * FROM mail_classification WHERE message_id = ?;
+
+upsertClassification:
+INSERT INTO mail_classification(message_id, category, reason, extracted_code, on_pole, rules_version)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(message_id) DO UPDATE SET
+  category = excluded.category,
+  reason = excluded.reason,
+  extracted_code = excluded.extracted_code,
+  on_pole = excluded.on_pole,
+  rules_version = excluded.rules_version;
+
+deleteClassification:
+DELETE FROM mail_classification WHERE message_id = ?;

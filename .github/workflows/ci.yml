@@ -62,7 +62,7 @@ jobs:
           cargo install cargo-ndk --locked --version 3.5.4
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
       - name: KMP-Compile, Unit-Tests und Debug-APK
-        run: ./gradlew --no-daemon --stacktrace :shared:core-store:testDebugUnitTest :androidApp:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :shared:core-store:testDebugUnitTest :androidApp:assembleDebug :androidApp:compileReleaseKotlin
       - name: APK-Inhalt prüfen (Rust-Kern, JNA, SQLCipher für beide ABIs)
         run: |
           APK=androidApp/build/outputs/apk/debug/androidApp-debug.apk
@@ -73,3 +73,44 @@ jobs:
               grep -q "lib/$abi/$lib" /tmp/libs.txt || { echo "fehlt: lib/$abi/$lib" >&2; exit 1; }
             done
           done
+
+      - name: Debug-APK bereitstellen
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: email-rethink-android-debug
+          path: androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          if-no-files-found: error
+
+  desktop-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Rust-Toolchain (rust-toolchain.toml)
+        shell: bash
+        working-directory: rust/mail-transport
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Desktop bauen, gemeinsame Logik testen
+        shell: bash
+        run: ./gradlew --no-daemon --stacktrace :shared:core-transport:jvmTest :shared:core-classify:jvmTest :desktopApp:installDist :desktopApp:distZip
+      - name: Installierte Distribution testen (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: desktopApp/build/install/desktopApp/bin/desktopApp --smoke-test
+      - name: Installierte Distribution testen (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '& desktopApp/build/install/desktopApp/bin/desktopApp.bat --smoke-test'
+      - name: Desktop-Distribution bereitstellen
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: email-rethink-desktop-${{ matrix.os }}
+          path: desktopApp/build/distributions/*.zip
+          if-no-files-found: error

@@ -1,0 +1,8 @@
+CREATE TABLE mail_classification (
+  message_id TEXT NOT NULL PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  extracted_code TEXT,
+  on_pole INTEGER NOT NULL,
+  rules_version INTEGER NOT NULL
+);

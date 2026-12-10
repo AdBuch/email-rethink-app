@@ -13,11 +13,13 @@ kotlin {
             // Statisch, damit die App SQLCipher (statt der System-SQLite) dazulinkt (ADR-007).
             isStatic = true
             export(project(":shared:core-transport"))
+            export(project(":shared:core-classify"))
         }
     }
     sourceSets {
         commonMain.dependencies {
             api(project(":shared:core-transport"))
+            api(project(":shared:core-classify"))
             implementation("app.cash.sqldelight:runtime:2.0.2")
         }
         androidMain.dependencies {

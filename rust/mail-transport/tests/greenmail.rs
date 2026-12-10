@@ -155,6 +155,50 @@ async fn verbindung_login_list_uid_fetch_logout_und_wiederverbindung() {
 }
 
 #[tokio::test]
+async fn header_signale_und_anhangsnamen_ohne_body_abrufen() {
+    let user = "signale";
+    let message = concat!(
+        "From: Sender <a@example.org>\r\nTo: test@example.org\r\nSubject: Ausgabe\r\n",
+        "List-Unsubscribe: <mailto:leave@example.org>\r\nList-Id: <list.example.org>\r\n",
+        "Precedence: bulk\r\nAuto-Submitted: auto-generated\r\n",
+        "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=grenze\r\n\r\n",
+        "--grenze\r\nContent-Type: text/plain\r\n\r\nInhalt\r\n",
+        "--grenze\r\nContent-Type: application/pdf; name=beleg.pdf\r\n",
+        "Content-Disposition: attachment; filename=beleg.pdf\r\n\r\nTest\r\n",
+        "--grenze\r\nContent-Type: application/octet-stream; name=ticket.pkpass\r\n\r\nTest\r\n",
+        "--grenze--\r\n"
+    );
+    append(user, "INBOX", message).await;
+    let snapshot = fetch_inbox_with(
+        &account("localhost", imaps_port(), user),
+        TEST_PASSWORD,
+        50,
+        trusted("INBOX"),
+    )
+    .await
+    .expect("Abruf mit Klassifizierungssignalen");
+    let header = &snapshot.headers[0];
+    assert_eq!(
+        header.signals.list_unsubscribe.as_deref(),
+        Some("<mailto:leave@example.org>")
+    );
+    assert_eq!(
+        header.signals.list_id.as_deref(),
+        Some("<list.example.org>")
+    );
+    assert_eq!(header.signals.precedence.as_deref(), Some("bulk"));
+    assert_eq!(
+        header.signals.auto_submitted.as_deref(),
+        Some("auto-generated")
+    );
+    assert_eq!(
+        header.signals.attachment_names,
+        ["beleg.pdf", "ticket.pkpass"]
+    );
+    assert!(!header.seen);
+}
+
+#[tokio::test]
 async fn leerer_posteingang() {
     let acc = account("localhost", imaps_port(), "leer");
     let snapshot = fetch_inbox_with(&acc, TEST_PASSWORD, 50, trusted("INBOX"))

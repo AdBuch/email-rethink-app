@@ -1,9 +1,13 @@
 package ch.emailrethink.store
 
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
+import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.MailBody
+import ch.emailrethink.classify.MailCategory
+import ch.emailrethink.classify.MailClassification
 import ch.emailrethink.transport.MailHeader
 import java.util.Properties
 import kotlin.test.Test
@@ -53,6 +57,15 @@ class InboxStoreTest {
     }
 
     @Test
+    fun headerSignaleBleibenErhalten() {
+        val store = newStore()
+        val signals = HeaderSignals("<mailto:list@example.org>", "<list.example.org>", "bulk",
+            "auto-generated", listOf("1:Rechnung.pdf", "Zürich.pkpass"))
+        store.applySnapshot(account.id, snapshot(7, header(1, "Ausgabe").copy(signals = signals)))
+        assertEquals(signals, store.inbox(account.id, 50).single().signals)
+    }
+
+    @Test
     fun wiederholterAbrufAktualisiertUndBehaeltInhalte() {
         val store = newStore()
         store.applySnapshot(account.id, snapshot(7, header(1, "eins"), header(2, "zwei")))
@@ -65,6 +78,63 @@ class InboxStoreTest {
         assertEquals(3, inbox.size)
         assertEquals(true, inbox.first { it.uid == 2L }.seen)
         assertEquals(MailBody("Text", "<p>Text</p>"), store.body(id))
+    }
+
+    @Test
+    fun klassifikationWirdNurBeiNeuenSignalenOderRegelversionNeuBerechnet() {
+        val store = newStore()
+        val header = header(1, "Code")
+        store.applySnapshot(account.id, snapshot(7, header))
+        val id = store.inbox(account.id, 50).single().id
+        var calls = 0
+        fun classify(version: Long) = store.getOrClassify(id, version) { entry, body ->
+            calls++
+            MailClassification(
+                if (entry.signals.listId != null) MailCategory.NEWSLETTER else MailCategory.CODE,
+                body?.text ?: "Header", "482913", entry.signals.listId == null,
+            )
+        }
+        val expected = MailClassification(MailCategory.CODE, "Header", "482913", true)
+        assertEquals(expected, classify(1))
+        assertEquals(expected, classify(1))
+        store.applySnapshot(account.id, snapshot(7, header.copy(seen = true)))
+        assertEquals(expected, classify(1))
+        assertEquals(1, calls)
+
+        store.saveBody(id, MailBody("Inhalt", "<p>Inhalt</p>"), 1)
+        assertEquals("Inhalt", classify(1)?.reason)
+        assertEquals(2, calls)
+        store.saveBody(id, MailBody("Inhalt", "<p>Anderes HTML</p>"), 2)
+        assertEquals("Inhalt", classify(1)?.reason)
+        assertEquals(2, calls)
+
+        assertEquals("Inhalt", classify(2)?.reason)
+        assertEquals(3, calls)
+        store.applySnapshot(account.id, snapshot(7, header.copy(signals = HeaderSignals(listId = "<test>"))))
+        assertEquals(MailCategory.NEWSLETTER, classify(2)?.category)
+        assertEquals(4, calls)
+        store.applySnapshot(account.id, snapshot(8, header))
+        assertNull(classify(2))
+        assertEquals(4, calls)
+    }
+
+    @Test
+    fun migrationVonVersionEinsErhaeltNachrichtenUndLegtCacheAn() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        // Old schema contained no header-signal columns or cache.
+        driver.execute(null, "CREATE TABLE message (id TEXT NOT NULL PRIMARY KEY)", 0)
+        driver.execute(null, "INSERT INTO message (id) VALUES ('alt')", 0)
+        MailDatabase.Schema.migrate(driver, 1L, MailDatabase.Schema.version)
+        val database = MailDatabase(driver)
+        assertEquals(3L, MailDatabase.Schema.version)
+        val original = driver.executeQuery(null, "SELECT id, attachment_names FROM message", { cursor ->
+            check(cursor.next().value)
+            QueryResult.Value(cursor.getString(0) to cursor.getString(1))
+        }, 0).value
+        assertEquals("alt" to "", original)
+        database.mailQueries.upsertClassification("alt", "IMPORTANT", "Grund", null, 1L, 1L)
+        assertEquals("Grund", database.mailQueries.selectClassification("alt").executeAsOne().reason)
+        driver.close()
     }
 
     @Test

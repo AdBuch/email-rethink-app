@@ -7,7 +7,7 @@ val uniffiKotlinDir = layout.buildDirectory.dir("generated/uniffi/kotlin")
 
 fun Exec.rustInputs() {
     inputs.dir(rustDir.dir("src"))
-    inputs.files(rustDir.file("Cargo.toml"), rustDir.file("Cargo.lock"), rustDir.file("uniffi.toml"))
+    inputs.files(rustDir.file("Cargo.toml"), rustDir.file("Cargo.lock"), rustDir.file("uniffi.toml"), rustDir.file("rust-toolchain.toml"))
 }
 
 // Rust-Kern für Android bauen (ADR-006). Benötigt cargo-ndk und das Android NDK.
@@ -20,18 +20,69 @@ val buildRustAndroid by tasks.registering(Exec::class) {
     commandLine(scriptsDir.file("build-rust-android.sh").asFile.absolutePath, rustJniLibsDir.get().asFile.absolutePath)
 }
 
-// Kotlin-Bindings aus dem Rust-Kern erzeugen (UniFFI).
+// Der Debug-Host-Build liefert die Metadaten für UniFFI.
+// Invoke cargo directly, since Windows can resolve "bash" to the WSL shim.
+val desktopLibrary = System.mapLibraryName("mail_transport")
+val hostLibrary = rustDir.file("target/debug/$desktopLibrary")
+val buildRustHost by tasks.registering(Exec::class) {
+    group = "rust"
+    rustInputs()
+    outputs.file(hostLibrary)
+    workingDir(rustDir.asFile)
+    commandLine("cargo", "build", "--locked", "--lib")
+}
+
 val generateUniffiKotlin by tasks.registering(Exec::class) {
     group = "rust"
     description = "Erzeugt die UniFFI-Kotlin-Bindings."
     rustInputs()
-    inputs.file(scriptsDir.file("generate-bindings.sh"))
+    dependsOn(buildRustHost)
+    inputs.file(hostLibrary)
     outputs.dir(uniffiKotlinDir)
-    commandLine(scriptsDir.file("generate-bindings.sh").asFile.absolutePath, "kotlin", uniffiKotlinDir.get().asFile.absolutePath)
+    workingDir(rustDir.asFile)
+    commandLine(
+        "cargo", "run", "--locked", "--features", "bindgen", "--bin", "uniffi-bindgen", "--",
+        "generate", "--library", hostLibrary.asFile.absolutePath, "--language", "kotlin",
+        "--out-dir", uniffiKotlinDir.get().asFile.absolutePath, "--no-format",
+    )
+}
+
+// JNA loads the native library from a host-specific resource inside the JVM jar.
+val desktopNativeDir = layout.buildDirectory.dir("desktopNative")
+val desktopPlatform = System.getProperty("os.name").lowercase()
+val desktopArch = when (System.getProperty("os.arch").lowercase()) {
+    "amd64", "x86_64" -> "x86-64"
+    "aarch64", "arm64" -> "aarch64"
+    else -> System.getProperty("os.arch")
+}
+val desktopPrefix = when {
+    desktopPlatform.startsWith("windows") -> "win32-$desktopArch"
+    desktopPlatform.startsWith("mac") -> "darwin-$desktopArch"
+    else -> "linux-$desktopArch"
+}
+val releaseHostLibrary = rustDir.file("target/release/$desktopLibrary")
+val buildRustHostRelease by tasks.registering(Exec::class) {
+    group = "rust"
+    rustInputs()
+    outputs.file(releaseHostLibrary)
+    workingDir(rustDir.asFile)
+    commandLine("cargo", "build", "--locked", "--release", "--lib")
+}
+
+val stageDesktopNative by tasks.registering(Sync::class) {
+    dependsOn(buildRustHostRelease)
+    into(desktopNativeDir)
+    into(desktopPrefix) { from(releaseHostLibrary) }
+    doLast {
+        check(desktopNativeDir.get().asFile.resolve("$desktopPrefix/$desktopLibrary").isFile) {
+            "Die native Desktop-Bibliothek fehlt: $desktopLibrary"
+        }
+    }
 }
 
 kotlin {
     androidTarget()
+    jvm()
     iosArm64()
     iosSimulatorArm64()
     sourceSets {
@@ -39,9 +90,21 @@ kotlin {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
         }
         androidMain {
+            kotlin.srcDir("src/jvmSharedMain/kotlin")
             kotlin.srcDir(generateUniffiKotlin)
             dependencies {
                 implementation("net.java.dev.jna:jna:5.17.0@aar")
+            }
+        }
+        val jvmTest by getting {
+            dependencies { implementation(kotlin("test")) }
+        }
+        jvmMain {
+            kotlin.srcDir("src/jvmSharedMain/kotlin")
+            kotlin.srcDir(generateUniffiKotlin)
+            resources.srcDir(stageDesktopNative)
+            dependencies {
+                implementation("net.java.dev.jna:jna:5.17.0")
             }
         }
     }

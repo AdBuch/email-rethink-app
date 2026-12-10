@@ -75,6 +75,18 @@ fn classify_eml(bytes: &[u8], source: &str) -> Entry {
         subject: subject.as_deref(),
         body_text: body.as_deref(),
         has_list_unsubscribe,
+        list_id: message
+            .headers()
+            .value("list-id")
+            .and_then(|value| value.as_text()),
+        precedence: message
+            .headers()
+            .value("precedence")
+            .and_then(|value| value.as_text()),
+        auto_submitted: message
+            .headers()
+            .value("auto-submitted")
+            .and_then(|value| value.as_text()),
         attachment_names: &attachments,
     };
     let classification = classify(&input);
@@ -160,8 +172,11 @@ async fn run_greenmail(samples_dir: &Path) -> Vec<Entry> {
             sender_address: header.sender_address.as_deref(),
             subject: header.subject.as_deref(),
             body_text: body.text.as_deref(),
-            has_list_unsubscribe: false,
-            attachment_names: &[],
+            has_list_unsubscribe: header.signals.list_unsubscribe.is_some(),
+            list_id: header.signals.list_id.as_deref(),
+            precedence: header.signals.precedence.as_deref(),
+            auto_submitted: header.signals.auto_submitted.as_deref(),
+            attachment_names: &header.signals.attachment_names,
         };
         entries.push(Entry {
             source: format!("uid {}", header.uid),
@@ -176,11 +191,11 @@ async fn run_greenmail(samples_dir: &Path) -> Vec<Entry> {
 fn print_report(entries: &[Entry]) {
     let pole: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| entry.classification.category.pole_position())
+        .filter(|entry| entry.classification.on_pole)
         .collect();
     let ablage: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| !entry.classification.category.pole_position())
+        .filter(|entry| !entry.classification.on_pole)
         .collect();
 
     println!("================ POLE POSITION ================");

@@ -1,4 +1,6 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::HeaderSignals;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Category {
     Wichtig,
     Rechnung,
@@ -21,13 +23,6 @@ impl Category {
             Category::System => "Systemmail",
         }
     }
-
-    pub fn pole_position(self) -> bool {
-        matches!(
-            self,
-            Category::Wichtig | Category::Rechnung | Category::Ticket
-        )
-    }
 }
 
 pub struct MailInput<'a> {
@@ -35,11 +30,15 @@ pub struct MailInput<'a> {
     pub subject: Option<&'a str>,
     pub body_text: Option<&'a str>,
     pub has_list_unsubscribe: bool,
+    pub list_id: Option<&'a str>,
+    pub precedence: Option<&'a str>,
+    pub auto_submitted: Option<&'a str>,
     pub attachment_names: &'a [String],
 }
 
 pub struct Classification {
     pub category: Category,
+    pub on_pole: bool,
     pub reason: String,
     pub extracted_code: Option<String>,
 }
@@ -56,16 +55,40 @@ fn haystack(input: &MailInput) -> String {
     text.to_lowercase()
 }
 
+fn word_matches<'a>(
+    text: &'a str,
+    keyword: &'a str,
+) -> impl Iterator<Item = (usize, &'a str)> + 'a {
+    text.match_indices(keyword).filter(move |(start, matched)| {
+        let end = start + matched.len();
+        let starts_with_word = keyword.chars().next().is_some_and(char::is_alphanumeric);
+        let ends_with_word = keyword
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        (!starts_with_word
+            || !text[..*start]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric))
+            && (!ends_with_word
+                || !text[end..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric))
+    })
+}
+
 fn contains_any<'a>(haystack: &str, needles: &'a [&'a str]) -> Option<&'a str> {
     needles
         .iter()
         .copied()
-        .find(|needle| haystack.contains(*needle))
+        .find(|needle| word_matches(haystack, needle).next().is_some())
 }
 
 fn has_amount(haystack: &str) -> bool {
     let currencies = ["chf", "eur", "usd", "€", "$", "gbp"];
-    if currencies.iter().any(|c| haystack.contains(c)) {
+    if contains_any(haystack, &currencies).is_some() {
         return true;
     }
     let bytes = haystack.as_bytes();
@@ -77,31 +100,97 @@ fn has_amount(haystack: &str) -> bool {
     })
 }
 
+// A candidate in the subject wins over an equally plausible body candidate.
+// Within a source prefer proximity to a code label; ambiguous best matches
+// remain visible as ordinary mail without a copyable code.
 fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
-    let mut text = String::new();
-    if let Some(subject) = subject {
-        text.push_str(subject);
-        text.push(' ');
-    }
-    if let Some(body) = body {
-        text.push_str(body);
-    }
-    let tokens: Vec<&str> = text
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|token| {
-            let len = token.len();
-            (4..=8).contains(&len) && token.chars().all(|c| c.is_ascii_alphanumeric())
-        })
-        .collect();
-    tokens
-        .iter()
-        .find(|token| token.chars().all(|c| c.is_ascii_digit()))
-        .or_else(|| {
-            tokens
+    fn candidates(text: &str) -> Vec<(String, Option<usize>)> {
+        let lower = text.to_lowercase();
+        // Ignore the footer and everything that follows it. Work on character
+        // indices so the 40-character window also works for accented text.
+        let cutoff = ["©", "impressum", "postfach", "gmbh", "llc"]
+            .iter()
+            .filter_map(|marker| {
+                word_matches(&lower, marker)
+                    .next()
+                    .map(|(offset, _)| offset)
+            })
+            .min()
+            .map(|offset| lower[..offset].chars().count())
+            .unwrap_or(usize::MAX);
+        let chars: Vec<char> = text.chars().take(cutoff).collect();
+        let mut found = Vec::new();
+        let mut start = 0;
+        while start < chars.len() {
+            if !chars[start].is_alphanumeric() {
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while end < chars.len() && chars[end].is_alphanumeric() {
+                end += 1;
+            }
+            let token: String = chars[start..end].iter().collect();
+            if (4..=8).contains(&token.len())
+                && token.chars().any(|c| c.is_ascii_digit())
+                && token
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+                && !token
+                    .parse::<u32>()
+                    .is_ok_and(|year| (1900..=2099).contains(&year) && token.len() == 4)
+            {
+                let context: String = chars[start.saturating_sub(65)..start]
+                    .iter()
+                    .collect::<String>()
+                    .to_lowercase();
+                let distance = [
+                    "code",
+                    "anmeldecode",
+                    "bestätigungscode",
+                    "verifizierungscode",
+                    "sicherheitscode",
+                    "lautet",
+                    "is",
+                    "ist",
+                    ":",
+                ]
                 .iter()
-                .find(|token| token.chars().any(|c| c.is_ascii_uppercase()))
-        })
-        .map(|token| (*token).to_owned())
+                .flat_map(|marker| word_matches(&context, marker))
+                .map(|(offset, matched)| context[offset + matched.len()..].chars().count())
+                .filter(|distance| *distance <= 40)
+                .min();
+                found.push((token, distance));
+            }
+            start = end;
+        }
+        found
+    }
+
+    let subject_candidates = candidates(subject.unwrap_or_default());
+    let body_candidates = candidates(body.unwrap_or_default());
+    for (items, contextual) in [
+        (&subject_candidates, true),
+        (&body_candidates, true),
+        (&subject_candidates, false),
+        (&body_candidates, false),
+    ] {
+        let best = items
+            .iter()
+            .filter_map(|(_, distance)| if contextual { *distance } else { Some(0) })
+            .min();
+        if let Some(best) = best {
+            let mut codes: Vec<_> = items
+                .iter()
+                .filter(|(_, distance)| !contextual || *distance == Some(best))
+                .map(|(code, _)| code.as_str())
+                .collect();
+            codes.sort_unstable();
+            codes.dedup();
+            return (codes.len() == 1).then(|| codes[0].to_owned());
+        }
+    }
+    None
 }
 
 fn sender_local_part(sender_address: Option<&str>) -> String {
@@ -123,6 +212,9 @@ pub fn classify(input: &MailInput) -> Classification {
         "anmeldecode",
         "bestätigungscode",
         "verifizierungscode",
+        "sicherheitscode",
+        "security code",
+        "code:",
         "verification code",
         "login-code",
         "login code",
@@ -137,6 +229,7 @@ pub fn classify(input: &MailInput) -> Classification {
         if let Some(code) = find_code(input.subject, input.body_text) {
             return Classification {
                 category: Category::AuthCode,
+                on_pole: true,
                 reason: format!(
                     "Authentifizierung: Stichwort \"{keyword}\" und {}-stelliger Code erkannt",
                     code.len()
@@ -144,6 +237,12 @@ pub fn classify(input: &MailInput) -> Classification {
                 extracted_code: Some(code),
             };
         }
+        return Classification {
+            category: Category::Wichtig,
+            on_pole: true,
+            reason: "Authentifizierung vermutet; kein eindeutiger Code erkannt".to_owned(),
+            extracted_code: None,
+        };
     }
 
     let invoice_keywords = ["rechnung", "invoice", "facture", "fattura"];
@@ -163,10 +262,11 @@ pub fn classify(input: &MailInput) -> Classification {
             .is_some()
             || attachments_lower
                 .iter()
-                .any(|name| name.ends_with(".pdf") && name.contains("rechnung")));
+                .any(|name| name.ends_with(".pdf") && contains_any(name, &["rechnung"]).is_some()));
     if invoice_signal {
         return Classification {
             category: Category::Rechnung,
+            on_pole: true,
             reason: "Rechnung: Rechnungs-Stichwort mit Betrag/Fälligkeit oder Rechnungs-PDF"
                 .to_owned(),
             extracted_code: None,
@@ -189,6 +289,7 @@ pub fn classify(input: &MailInput) -> Classification {
     if let Some(keyword) = contains_any(&hay, &contract_keywords) {
         return Classification {
             category: Category::Vertrag,
+            on_pole: false,
             reason: format!("Vertrag: Stichwort \"{keyword}\""),
             extracted_code: None,
         };
@@ -217,6 +318,7 @@ pub fn classify(input: &MailInput) -> Classification {
     if ticket_signal {
         return Classification {
             category: Category::Ticket,
+            on_pole: true,
             reason: if ticket_attachment {
                 "Ticket: .pkpass/.ics-Anhang erkannt".to_owned()
             } else {
@@ -226,10 +328,15 @@ pub fn classify(input: &MailInput) -> Classification {
         };
     }
 
-    if input.has_list_unsubscribe {
+    let bulk = input
+        .precedence
+        .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "bulk" | "list"));
+    if input.has_list_unsubscribe || input.list_id.is_some() || bulk {
         return Classification {
             category: Category::Newsletter,
-            reason: "Newsletter: List-Unsubscribe-Header vorhanden (Massenversand)".to_owned(),
+            on_pole: false,
+            reason: "Newsletter: List-Unsubscribe, List-ID oder Precedence bulk/list vorhanden"
+                .to_owned(),
             extracted_code: None,
         };
     }
@@ -238,6 +345,7 @@ pub fn classify(input: &MailInput) -> Classification {
     {
         return Classification {
             category: Category::Newsletter,
+            on_pole: false,
             reason: "Newsletter: Newsletter-Inhalt mit Abmeldelink".to_owned(),
             extracted_code: None,
         };
@@ -258,24 +366,96 @@ pub fn classify(input: &MailInput) -> Classification {
         "login-hinweis",
         "automatisch generiert",
         "do not reply",
-        "ci ",
+        "ci",
         "pipeline",
     ];
-    if system_senders.iter().any(|s| local.contains(s))
+    let security = contains_any(
+        &hay,
+        &[
+            "kontoaktivität",
+            "login-hinweis",
+            "neuer login",
+            "unbekannter login",
+            "neue anmeldung",
+            "verdächtige anmeldung",
+            "sicherheitswarnung",
+            "security alert",
+            "new sign-in",
+            "new login",
+            "unusual sign-in",
+            "suspicious activity",
+            "passwort geändert",
+            "password changed",
+            "password reset",
+            "passwort zurücksetzen",
+        ],
+    )
+    .is_some();
+    let automated = input.auto_submitted.is_some_and(|value| {
+        let token = value.split(';').next().unwrap_or_default().trim();
+        !token.is_empty() && !token.eq_ignore_ascii_case("no")
+    });
+    if security
+        || automated
+        || contains_any(&local, &system_senders).is_some()
         || contains_any(&hay, &system_keywords).is_some()
     {
         return Classification {
             category: Category::System,
-            reason: format!("Systemmail: Absender \"{local}\" oder System-Stichwort"),
+            on_pole: security,
+            reason: format!(
+                "Systemmail: Auto-Submitted, Absender \"{local}\" oder System-Stichwort"
+            ),
             extracted_code: None,
         };
     }
 
     Classification {
         category: Category::Wichtig,
+        on_pole: true,
         reason: "Keine Massenversand-/System-Signale; als persönliche Korrespondenz angenommen"
             .to_owned(),
         extracted_code: None,
+    }
+}
+
+/// Increment whenever classification rules or their output change.
+#[uniffi::export]
+pub fn classification_rules_version() -> u32 {
+    1
+}
+
+/// Stable UniFFI projection of the shared classification rules.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MailClassification {
+    pub category: Category,
+    pub on_pole: bool,
+    pub reason: String,
+    pub extracted_code: Option<String>,
+}
+
+#[uniffi::export]
+pub fn classify_message(
+    sender_address: Option<String>,
+    subject: Option<String>,
+    body_text: Option<String>,
+    signals: HeaderSignals,
+) -> MailClassification {
+    let result = classify(&MailInput {
+        sender_address: sender_address.as_deref(),
+        subject: subject.as_deref(),
+        body_text: body_text.as_deref(),
+        has_list_unsubscribe: signals.list_unsubscribe.is_some(),
+        list_id: signals.list_id.as_deref(),
+        precedence: signals.precedence.as_deref(),
+        auto_submitted: signals.auto_submitted.as_deref(),
+        attachment_names: &signals.attachment_names,
+    });
+    MailClassification {
+        category: result.category,
+        on_pole: result.on_pole,
+        reason: result.reason,
+        extracted_code: result.extracted_code,
     }
 }
 
@@ -295,6 +475,9 @@ mod tests {
             subject,
             body_text: body,
             has_list_unsubscribe: list_unsubscribe,
+            list_id: None,
+            precedence: None,
+            auto_submitted: None,
             attachment_names: attachments,
         }
     }
@@ -310,6 +493,74 @@ mod tests {
         ));
         assert_eq!(result.category, Category::AuthCode);
         assert_eq!(result.extracted_code.as_deref(), Some("482913"));
+    }
+
+    #[test]
+    fn ambiguous_authentication_stays_visible_without_copyable_code() {
+        let result = classify_message(
+            Some("noreply@example.org".to_owned()),
+            Some("Ihr Code".to_owned()),
+            Some("Code 1234, Code 987654".to_owned()),
+            HeaderSignals::default(),
+        );
+        assert_eq!(result.category, Category::Wichtig);
+        assert_eq!(result.extracted_code, None);
+    }
+
+    #[test]
+    fn code_mails_with_gmail_and_gmx_footers() {
+        for (subject, body, expected) in [
+            (
+                "Ihr Bestätigungscode",
+                "Ihr Bestätigungscode lautet 482913.\n\n© 2026 Google LLC",
+                "482913",
+            ),
+            (
+                "GMX Sicherheitscode",
+                "Code: 739204\n… Postfach 1180, 56401 Montabaur",
+                "739204",
+            ),
+        ] {
+            let result = classify(&input(None, Some(subject), Some(body), false, &[]));
+            assert_eq!(result.extracted_code.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn code_prefers_subject_and_context_and_ignores_years() {
+        assert_eq!(
+            find_code(Some("Code: 123456"), Some("Code: 654321")),
+            Some("123456".to_owned())
+        );
+        assert_eq!(
+            find_code(None, Some("Bestellnummer 1234, Code 987654")),
+            Some("987654".to_owned())
+        );
+        assert_eq!(find_code(None, Some("Code: 2026. © 2025 Google LLC")), None);
+        assert_eq!(find_code(None, Some("Code 1234, Code 987654")), None);
+    }
+
+    #[test]
+    fn keyword_boundaries_prevent_hotpot_and_compound_false_positives() {
+        for subject in [
+            "Hotpot heute à la carte",
+            "Despotie",
+            "Pipelinebau",
+            "Abrechnung ohne Betrag",
+        ] {
+            let result = classify(&input(None, Some(subject), Some("CHF 55"), false, &[]));
+            assert_eq!(result.category, Category::Wichtig);
+            assert!(!result.reason.contains("Authentifizierung"));
+        }
+        assert_eq!(contains_any("otp: 123456", &["otp"]), Some("otp"));
+        assert_eq!(
+            find_code(None, Some("Code 482913 postcode 56401")),
+            Some("482913".to_owned())
+        );
+        assert_eq!(
+            contains_any("die rechnung, bitte", &["rechnung"]),
+            Some("rechnung")
+        );
     }
 
     #[test]
@@ -361,6 +612,47 @@ mod tests {
     }
 
     #[test]
+    fn header_signals_classify_without_body() {
+        for signals in [
+            HeaderSignals {
+                list_unsubscribe: Some("<mailto:list@example.org>".to_owned()),
+                ..Default::default()
+            },
+            HeaderSignals {
+                list_id: Some("<list.example.org>".to_owned()),
+                ..Default::default()
+            },
+            HeaderSignals {
+                precedence: Some("bulk".to_owned()),
+                ..Default::default()
+            },
+            HeaderSignals {
+                precedence: Some("LIST".to_owned()),
+                ..Default::default()
+            },
+        ] {
+            let result = classify_message(None, Some("Ausgabe".to_owned()), None, signals);
+            assert_eq!(result.category, Category::Newsletter);
+        }
+        let auto = |value: &str| {
+            classify_message(
+                None,
+                None,
+                None,
+                HeaderSignals {
+                    auto_submitted: Some(value.to_owned()),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(
+            auto("auto-generated; owner=mail").category,
+            Category::System
+        );
+        assert_eq!(auto("no").category, Category::Wichtig);
+    }
+
+    #[test]
     fn systemmail_von_noreply() {
         let result = classify(&input(
             Some("noreply@ci.example"),
@@ -382,7 +674,33 @@ mod tests {
             &[],
         ));
         assert_eq!(result.category, Category::Wichtig);
-        assert!(result.category.pole_position());
+        assert!(result.on_pole);
+    }
+
+    #[test]
+    fn pole_position_is_decided_once_by_rust() {
+        for (subject, expected, on_pole) in [
+            ("Hallo", Category::Wichtig, true),
+            ("Rechnung: CHF 55", Category::Rechnung, true),
+            ("Vertragsbestätigung", Category::Vertrag, false),
+            ("Buchungsbestätigung Flug", Category::Ticket, true),
+            ("Ihr Code: 482913", Category::AuthCode, true),
+            ("Newsletter abmelden", Category::Newsletter, false),
+            ("Build fehlgeschlagen", Category::System, false),
+            ("Sicherheitswarnung: neuer Login", Category::System, true),
+        ] {
+            let result = classify_message(
+                None,
+                Some(subject.to_owned()),
+                None,
+                HeaderSignals::default(),
+            );
+            assert_eq!(
+                (result.category, result.on_pole),
+                (expected, on_pole),
+                "{subject}"
+            );
+        }
     }
 
     #[test]

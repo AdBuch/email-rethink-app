@@ -31,7 +31,17 @@ pub struct ImapAccount {
     pub username: String,
 }
 
-/// Kopfdaten einer Nachricht aus `UID FETCH (UID FLAGS INTERNALDATE ENVELOPE)`.
+/// Klassifizierungsmerkmale aus Header-Feldern und BODYSTRUCTURE.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct HeaderSignals {
+    pub list_unsubscribe: Option<String>,
+    pub list_id: Option<String>,
+    pub precedence: Option<String>,
+    pub auto_submitted: Option<String>,
+    pub attachment_names: Vec<String>,
+}
+
+/// Kopfdaten einer Nachricht aus UID FETCH (ohne Abruf des Inhalts).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailHeader {
     pub uid: u32,
@@ -42,6 +52,7 @@ pub struct MailHeader {
     pub internal_date_epoch_seconds: i64,
     pub message_id: Option<String>,
     pub seen: bool,
+    pub signals: HeaderSignals,
 }
 
 /// Momentaufnahme des Posteingangs.
