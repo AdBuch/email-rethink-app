@@ -56,16 +56,26 @@ fn haystack(input: &MailInput) -> String {
     text.to_lowercase()
 }
 
+fn word_matches<'a>(text: &'a str, keyword: &'a str) -> impl Iterator<Item = (usize, &'a str)> + 'a {
+    text.match_indices(keyword).filter(move |(start, matched)| {
+        let end = start + matched.len();
+        let starts_with_word = keyword.chars().next().is_some_and(char::is_alphanumeric);
+        let ends_with_word = keyword.chars().next_back().is_some_and(char::is_alphanumeric);
+        (!starts_with_word || !text[..*start].chars().next_back().is_some_and(char::is_alphanumeric))
+            && (!ends_with_word || !text[end..].chars().next().is_some_and(char::is_alphanumeric))
+    })
+}
+
 fn contains_any<'a>(haystack: &str, needles: &'a [&'a str]) -> Option<&'a str> {
     needles
         .iter()
         .copied()
-        .find(|needle| haystack.contains(*needle))
+        .find(|needle| word_matches(haystack, needle).next().is_some())
 }
 
 fn has_amount(haystack: &str) -> bool {
     let currencies = ["chf", "eur", "usd", "€", "$", "gbp"];
-    if currencies.iter().any(|c| haystack.contains(c)) {
+    if contains_any(haystack, &currencies).is_some() {
         return true;
     }
     let bytes = haystack.as_bytes();
@@ -87,7 +97,7 @@ fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
         // indices so the 40-character window also works for accented text.
         let cutoff = ["©", "impressum", "postfach", "gmbh", "llc"]
             .iter()
-            .filter_map(|marker| lower.find(marker))
+            .filter_map(|marker| word_matches(&lower, marker).next().map(|(offset, _)| offset))
             .min()
             .map(|offset| lower[..offset].chars().count())
             .unwrap_or(usize::MAX);
@@ -109,20 +119,12 @@ fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
                 && token.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
                 && !token.parse::<u32>().is_ok_and(|year| (1900..=2099).contains(&year) && token.len() == 4)
             {
-                let context: String = chars[start.saturating_sub(40)..start].iter().collect::<String>().to_lowercase();
-                let distance = ["code", "lautet", "is", "ist", ":"]
-                    .iter()
-                    .filter_map(|marker| context.rmatch_indices(marker).find_map(|(offset, matched)| {
-                        let after = offset + matched.len();
-                        let next_is_word = context[after..].chars().next().is_some_and(char::is_alphanumeric);
-                        let previous_is_word = context[..offset].chars().next_back().is_some_and(char::is_alphanumeric);
-                        if next_is_word || (previous_is_word && *marker != "code" && *marker != ":") {
-                            None
-                        } else {
-                            Some(context[after..].chars().count())
-                        }
-                    }))
-                    .min();
+                let context: String = chars[start.saturating_sub(65)..start]
+                    .iter().collect::<String>().to_lowercase();
+                let distance = ["code", "anmeldecode", "bestätigungscode", "verifizierungscode", "sicherheitscode", "lautet", "is", "ist", ":"]
+                    .iter().flat_map(|marker| word_matches(&context, marker))
+                    .map(|(offset, matched)| context[offset + matched.len()..].chars().count())
+                    .filter(|distance| *distance <= 40).min();
                 found.push((token, distance));
             }
             start = end;
@@ -221,7 +223,7 @@ pub fn classify(input: &MailInput) -> Classification {
             .is_some()
             || attachments_lower
                 .iter()
-                .any(|name| name.ends_with(".pdf") && name.contains("rechnung")));
+                .any(|name| name.ends_with(".pdf") && contains_any(name, &["rechnung"]).is_some()));
     if invoice_signal {
         return Classification {
             category: Category::Rechnung,
@@ -316,10 +318,10 @@ pub fn classify(input: &MailInput) -> Classification {
         "login-hinweis",
         "automatisch generiert",
         "do not reply",
-        "ci ",
+        "ci",
         "pipeline",
     ];
-    if system_senders.iter().any(|s| local.contains(s))
+    if contains_any(&local, &system_senders).is_some()
         || contains_any(&hay, &system_keywords).is_some()
     {
         return Classification {
@@ -430,6 +432,18 @@ mod tests {
         assert_eq!(find_code(None, Some("Bestellnummer 1234, Code 987654")), Some("987654".to_owned()));
         assert_eq!(find_code(None, Some("Code: 2026. © 2025 Google LLC")), None);
         assert_eq!(find_code(None, Some("Code 1234, Code 987654")), None);
+    }
+
+    #[test]
+    fn keyword_boundaries_prevent_hotpot_and_compound_false_positives() {
+        for subject in ["Hotpot heute à la carte", "Despotie", "Pipelinebau", "Abrechnung ohne Betrag"] {
+            let result = classify(&input(None, Some(subject), Some("CHF 55"), false, &[]));
+            assert_eq!(result.category, Category::Wichtig);
+            assert!(!result.reason.contains("Authentifizierung"));
+        }
+        assert_eq!(contains_any("otp: 123456", &["otp"]), Some("otp"));
+        assert_eq!(find_code(None, Some("Code 482913 postcode 56401")), Some("482913".to_owned()));
+        assert_eq!(contains_any("die rechnung, bitte", &["rechnung"]), Some("rechnung"));
     }
 
     #[test]
