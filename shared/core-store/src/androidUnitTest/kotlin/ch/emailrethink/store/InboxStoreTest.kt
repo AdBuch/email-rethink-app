@@ -6,8 +6,8 @@ import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
 import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.MailBody
-import ch.emailrethink.transport.MailCategory
-import ch.emailrethink.transport.MailClassification
+import ch.emailrethink.classify.MailCategory
+import ch.emailrethink.classify.MailClassification
 import ch.emailrethink.transport.MailHeader
 import java.util.Properties
 import kotlin.test.Test

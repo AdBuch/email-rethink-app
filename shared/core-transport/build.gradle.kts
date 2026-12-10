@@ -96,6 +96,9 @@ kotlin {
                 implementation("net.java.dev.jna:jna:5.17.0@aar")
             }
         }
+        val jvmTest by getting {
+            dependencies { implementation(kotlin("test")) }
+        }
         jvmMain {
             kotlin.srcDir("src/jvmSharedMain/kotlin")
             kotlin.srcDir(generateUniffiKotlin)
@@ -103,9 +106,6 @@ kotlin {
             dependencies {
                 implementation("net.java.dev.jna:jna:5.17.0")
             }
-        }
-        val jvmTest by getting {
-            dependencies { implementation(kotlin("test")) }
         }
     }
 }

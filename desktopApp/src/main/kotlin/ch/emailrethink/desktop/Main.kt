@@ -1,6 +1,7 @@
 package ch.emailrethink.desktop
 
 import ch.emailrethink.transport.*
+import ch.emailrethink.classify.*
 import java.awt.*
 import java.awt.datatransfer.StringSelection
 import java.awt.event.WindowAdapter

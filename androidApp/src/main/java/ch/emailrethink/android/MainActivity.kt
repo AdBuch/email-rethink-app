@@ -59,11 +59,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ch.emailrethink.store.InboxEntry
-import ch.emailrethink.transport.MailboxSection
-import ch.emailrethink.transport.MailCategory
-import ch.emailrethink.transport.MailClassification
-import ch.emailrethink.transport.codeIsCurrent
-import ch.emailrethink.transport.mailFacts
+import ch.emailrethink.classify.MailboxSection
+import ch.emailrethink.classify.MailCategory
+import ch.emailrethink.classify.MailClassification
+import ch.emailrethink.classify.codeIsCurrent
+import ch.emailrethink.classify.mailFacts
+import ch.emailrethink.classify.demoAvailable
 import java.text.DateFormat
 import java.util.Date
 
@@ -176,8 +177,10 @@ fun SetupScreen(state: Screen.Setup, onSubmit: (SetupInput) -> Unit, onDemo: () 
         ) {
             Text(if (state.busy) "Verbinde …" else "Verbinden")
         }
-        TextButton(onClick = onDemo, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-            Text("Demo mit Beispielmails öffnen")
+        if (demoAvailable) {
+            TextButton(onClick = onDemo, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Demo mit Beispielmails öffnen")
+            }
         }
     }
 }

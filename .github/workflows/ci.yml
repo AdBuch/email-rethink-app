@@ -62,7 +62,7 @@ jobs:
           cargo install cargo-ndk --locked --version 3.5.4
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
       - name: KMP-Compile, Unit-Tests und Debug-APK
-        run: ./gradlew --no-daemon --stacktrace :shared:core-store:testDebugUnitTest :androidApp:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace :shared:core-store:testDebugUnitTest :androidApp:assembleDebug :androidApp:compileReleaseKotlin
       - name: APK-Inhalt prüfen (Rust-Kern, JNA, SQLCipher für beide ABIs)
         run: |
           APK=androidApp/build/outputs/apk/debug/androidApp-debug.apk
@@ -99,7 +99,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Desktop bauen, gemeinsame Logik testen
         shell: bash
-        run: ./gradlew --no-daemon --stacktrace :shared:core-transport:jvmTest :desktopApp:installDist :desktopApp:distZip
+        run: ./gradlew --no-daemon --stacktrace :shared:core-transport:jvmTest :shared:core-classify:jvmTest :desktopApp:installDist :desktopApp:distZip
       - name: Installierte Distribution testen (Linux)
         if: runner.os == 'Linux'
         shell: bash

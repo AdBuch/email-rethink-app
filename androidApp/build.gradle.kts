@@ -17,6 +17,7 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     buildFeatures { compose = true }
+    sourceSets["debug"].java.srcDir(rootProject.file("shared/core-classify/src/demoMain/kotlin"))
     packaging {
         // JNA und SQLCipher bringen ihre nativen Bibliotheken unkomprimiert mit.
         jniLibs { useLegacyPackaging = false }
@@ -26,6 +27,7 @@ android {
 dependencies {
     implementation(project(":shared:core-store"))
     implementation(project(":shared:core-transport"))
+    implementation(project(":shared:core-classify"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

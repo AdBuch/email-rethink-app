@@ -1,4 +1,4 @@
-package ch.emailrethink.transport
+package ch.emailrethink.classify
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,7 +9,7 @@ class MailPresentationTest {
     @Test
     fun demoExercisesTheNativeClassifierAndEveryCategory() {
         val classified = demoMailbox(10_000).map {
-            classifyMail(it.header.senderAddress, it.header.subject, it.body)
+            classifyMail(it.header.senderAddress, it.header.subject, it.body, it.header.signals)
         }
         assertEquals(MailCategory.entries.toSet(), classified.map { it.category }.toSet())
         assertEquals("482913", classified.first { it.category == MailCategory.CODE }.extractedCode)

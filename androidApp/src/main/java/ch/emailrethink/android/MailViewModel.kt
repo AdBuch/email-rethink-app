@@ -9,11 +9,12 @@ import ch.emailrethink.store.MailDatabaseFactory
 import ch.emailrethink.store.StoredAccount
 import ch.emailrethink.transport.ImapAccountConfig
 import ch.emailrethink.transport.MailBody
-import ch.emailrethink.transport.DemoMessage
-import ch.emailrethink.transport.MailClassification
-import ch.emailrethink.transport.classifyMail
-import ch.emailrethink.transport.classificationRulesVersion
-import ch.emailrethink.transport.demoMailbox
+import ch.emailrethink.classify.DemoMessage
+import ch.emailrethink.classify.MailClassification
+import ch.emailrethink.classify.classifyMail
+import ch.emailrethink.classify.classificationRulesVersion
+import ch.emailrethink.classify.demoAvailable
+import ch.emailrethink.classify.demoMailbox
 import ch.emailrethink.transport.MailErrorKind
 import ch.emailrethink.transport.MailTransport
 import ch.emailrethink.transport.MailTransportException
@@ -143,7 +144,7 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openDemo() {
         val setup = mutableScreen.value as? Screen.Setup ?: return
-        if (setup.busy) return
+        if (setup.busy || !demoAvailable) return
         val account = StoredAccount("demo", "Demo-Postfach", "", 993, "")
         val samples = demoMailbox(System.currentTimeMillis() / 1000)
         val entries = samples.map { sample ->
