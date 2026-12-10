@@ -45,6 +45,14 @@ class InboxStoreTest {
     }
 
     @Test
+    fun leereInboxIstNachErstemSyncBekannt() {
+        val store = newStore()
+        assertEquals(false, store.hasInboxSnapshot(account.id))
+        store.applySnapshot(account.id, snapshot(7))
+        assertEquals(true, store.hasInboxSnapshot(account.id))
+    }
+
+    @Test
     fun momentaufnahmeWirdNeuesteZuerstGeliefert() {
         val store = newStore()
         store.applySnapshot(account.id, snapshot(7, header(1, "eins"), header(2, "zwei"), header(3, "drei")))

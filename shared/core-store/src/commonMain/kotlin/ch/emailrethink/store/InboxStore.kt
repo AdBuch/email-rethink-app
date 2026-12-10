@@ -134,6 +134,10 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
         }
     }
 
+    /** An empty but already synchronised inbox still has a snapshot. */
+    fun hasInboxSnapshot(accountId: String): Boolean =
+        queries.selectFolder(accountId, INBOX).executeAsOneOrNull() != null
+
     /** Posteingang aus der Datenbank (auch offline), neueste zuerst. */
     @Throws(Exception::class)
     fun inbox(accountId: String, limit: Int): List<InboxEntry> =
