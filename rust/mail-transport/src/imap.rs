@@ -1,16 +1,16 @@
 //! IMAP-Ablauf: verbinden, anmelden, Kopfdaten und Inhalte per UID lesen.
 
 use crate::{
-    mime, tls, HeaderSignals, ImapAccount, InboxSnapshot, MailBody, MailError, MailHeader,
-    MAX_BODY_BYTES, MAX_HEADERS,
+    mime, tls, HeaderSignals, IdleOutcome, ImapAccount, InboxSnapshot, MailBody, MailError,
+    MailHeader, MAX_BODY_BYTES, MAX_HEADERS, MAX_IDLE_WAIT_SECONDS,
 };
 use async_imap::{
     error::Error as ImapError,
-    imap_proto::BodyStructure,
-    types::{Fetch, Flag},
+    imap_proto::{BodyStructure, MailboxDatum, Response, Status},
+    types::{Capability, Fetch, Flag, UnsolicitedResponse},
     Session,
 };
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use std::{future::Future, time::Duration};
 use tokio::net::TcpStream;
 use tokio_rustls::{client::TlsStream, rustls::pki_types::ServerName};
@@ -129,6 +129,106 @@ pub(crate) async fn fetch_inbox(
         result
     })
     .await
+}
+
+/// The connection belongs to this future; no detached task survives cancellation.
+pub(crate) async fn wait_for_inbox_change(
+    account: &ImapAccount,
+    password: &str,
+    max_wait_seconds: u32,
+    options: &Options,
+    on_ready: impl FnOnce(),
+) -> Result<IdleOutcome, MailError> {
+    validate(account, password)?;
+    if max_wait_seconds == 0 {
+        return Err(MailError::InvalidInput);
+    }
+
+    let mut session = with_timeout(options.timeout, connect(account, password, options)).await?;
+    let supports_idle = with_timeout(options.timeout, async {
+        let capabilities = session.capabilities().await.map_err(map_imap)?;
+        Ok(capabilities.iter().any(|capability| {
+            matches!(capability,
+            Capability::Atom(name) if name.eq_ignore_ascii_case("IDLE"))
+        }))
+    })
+    .await?;
+    let close_timeout = options.timeout.min(Duration::from_secs(3));
+    if !supports_idle {
+        let _ = tokio::time::timeout(close_timeout, session.logout()).await;
+        return Ok(IdleOutcome::Unsupported);
+    }
+
+    // SELECT is read-only in practice here: IDLE issues no STORE/EXPUNGE commands.
+    with_timeout(options.timeout, async {
+        session
+            .select(&options.mailbox)
+            .await
+            .map_err(map_imap)
+            .map(|_| ())
+    })
+    .await?;
+    let unsolicited = session.unsolicited_responses.clone();
+    // SELECT describes the initial state; only subsequent updates are changes.
+    while unsolicited.try_recv().is_ok() {}
+    let mut idle = session.idle();
+    with_timeout(options.timeout, async {
+        idle.init().await.map_err(map_imap)
+    })
+    .await?;
+    on_ready();
+
+    // Updates received between IDLE and the continuation are queued by init().
+    let mut changed = false;
+    while let Ok(response) = unsolicited.try_recv() {
+        changed |= match response {
+            UnsolicitedResponse::Exists(_) | UnsolicitedResponse::Expunge(_) => true,
+            UnsolicitedResponse::Other(data) => is_inbox_change(data.parsed()),
+            _ => false,
+        };
+    }
+    let outcome = if changed {
+        IdleOutcome::Changed
+    } else {
+        let wait = Duration::from_secs(max_wait_seconds.min(MAX_IDLE_WAIT_SECONDS).into());
+        // Hard wall-clock timeout: keepalives cannot extend the IDLE session indefinitely.
+        match tokio::time::timeout(wait, async {
+            while let Some(response) = idle.next().await {
+                let response = response.map_err(|_| MailError::Network)?;
+                match response.parsed() {
+                    response if is_inbox_change(response) => return Ok(IdleOutcome::Changed),
+                    Response::Data {
+                        status: Status::Bye,
+                        ..
+                    } => return Err(MailError::Network),
+                    Response::Done { .. } => return Err(MailError::Protocol),
+                    _ => {}
+                }
+            }
+            Err(MailError::Network)
+        })
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) => IdleOutcome::TimedOut,
+        }
+    };
+    // A normal completion sends DONE and LOGOUT. If either fails, dropping the
+    // owning handle/session still releases the socket and preserves the change.
+    let _ = tokio::time::timeout(close_timeout, async {
+        if let Ok(mut session) = idle.done().await {
+            let _ = session.logout().await;
+        }
+    })
+    .await;
+    Ok(outcome)
+}
+
+fn is_inbox_change(response: &Response<'_>) -> bool {
+    matches!(
+        response,
+        Response::MailboxData(MailboxDatum::Exists(_)) | Response::Expunge(_) | Response::Fetch(..)
+    )
 }
 
 pub(crate) async fn fetch_body(

@@ -32,6 +32,10 @@ data class InboxSnapshot(
     val headers: List<MailHeader>,
 )
 
+enum class IdleOutcome { Changed, TimedOut, Unsupported }
+
+const val DEFAULT_IDLE_WAIT_SECONDS = 9 * 60
+
 data class MailBody(val text: String?, val html: String?)
 
 class MailTransportException(val kind: MailErrorKind) : Exception(kind.name)
@@ -45,6 +49,9 @@ class MailTransportException(val kind: MailErrorKind) : Exception(kind.name)
 interface MailTransport {
     @Throws(MailTransportException::class, CancellationException::class)
     suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): InboxSnapshot
+
+    @Throws(MailTransportException::class, CancellationException::class)
+    suspend fun waitForInboxChange(account: ImapAccountConfig, secret: String, maxWaitSeconds: Int = DEFAULT_IDLE_WAIT_SECONDS): IdleOutcome
 
     @Throws(MailTransportException::class, CancellationException::class)
     suspend fun fetchBody(account: ImapAccountConfig, secret: String, uidValidity: Long, uid: Long): MailBody
