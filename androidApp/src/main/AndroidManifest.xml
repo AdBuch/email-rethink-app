@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Lokale Benachrichtigungen für neue Pole-Position-Mails und Codes (Android 13+). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!--
       Kein Backup (ADR-007): Maildatenbank, Datenbankschlüssel und Passwort bleiben auf dem Gerät.
       allowBackup=false deckt Android bis 11 ab, dataExtractionRules Android 12+.

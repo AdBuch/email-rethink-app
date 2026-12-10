@@ -2,7 +2,13 @@ package ch.emailrethink.android
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
@@ -65,6 +71,7 @@ import ch.emailrethink.classify.MailClassification
 import ch.emailrethink.classify.codeIsCurrent
 import ch.emailrethink.classify.mailFacts
 import ch.emailrethink.classify.demoAvailable
+import ch.emailrethink.transport.providerPreset
 import java.text.DateFormat
 import java.util.Date
 
@@ -85,6 +92,7 @@ class MainActivity : ComponentActivity() {
                 var query by androidx.compose.runtime.remember { mutableStateOf("") }
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val screen by viewModel.screen.collectAsState()
+                    NotificationPermissionRequest(enabled = (screen as? Screen.Inbox)?.demo == false)
                     when (val current = screen) {
                         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
@@ -144,7 +152,20 @@ fun SetupScreen(state: Screen.Setup, onSubmit: (SetupInput) -> Unit, onDemo: () 
             style = MaterialTheme.typography.bodyMedium,
         )
         OutlinedTextField(
-            value = email, onValueChange = { email = it }, label = { Text("E-Mail-Adresse") },
+            value = email,
+            onValueChange = { value ->
+                // Fill in known providers, but never overwrite a server the person typed.
+                val before = providerPreset(email)
+                val after = providerPreset(value)
+                if (after != null && (host.isBlank() || host == before?.host)) {
+                    host = after.host
+                    port = after.port.toString()
+                } else if (after == null && before != null && host == before.host) {
+                    host = ""
+                }
+                email = value
+            },
+            label = { Text("E-Mail-Adresse") },
             singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !state.busy,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         )
@@ -169,6 +190,9 @@ fun SetupScreen(state: Screen.Setup, onSubmit: (SetupInput) -> Unit, onDemo: () 
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
+        providerPreset(email)?.let { preset ->
+            Text(preset.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         state.error?.let { ErrorText(it) }
         Button(
             onClick = { onSubmit(SetupInput(email, host, port, username, password)) },
@@ -434,4 +458,21 @@ private fun copySensitiveCode(clipboard: ClipboardManager, value: String) {
             }
         }
     }, 60_000)
+}
+
+/** Asks once for notification permission (Android 13+), only after a real account exists. */
+@Composable
+private fun NotificationPermissionRequest(enabled: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    androidx.compose.runtime.LaunchedEffect(enabled) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (enabled && !asked && !granted) {
+            asked = true
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }
