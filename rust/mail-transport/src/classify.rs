@@ -367,22 +367,19 @@ pub fn classify(input: &MailInput) -> Classification {
     let bulk = input
         .precedence
         .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "bulk" | "list"));
-    if input.has_list_unsubscribe || input.list_id.is_some() || bulk {
+    if input.has_list_unsubscribe || bulk {
         return Classification {
             category: Category::Newsletter,
             on_pole: false,
-            reason: "Newsletter: List-Unsubscribe, List-ID oder Precedence bulk/list vorhanden"
-                .to_owned(),
+            reason: "Newsletter: List-Unsubscribe oder Precedence bulk/list vorhanden".to_owned(),
             extracted_code: None,
         };
     }
-    if contains_any(&hay, &["newsletter"]).is_some()
-        && contains_any(&hay, &["abmelden", "unsubscribe"]).is_some()
-    {
+    if input.list_id.is_some() {
         return Classification {
-            category: Category::Newsletter,
-            on_pole: false,
-            reason: "Newsletter: Newsletter-Inhalt mit Abmeldelink".to_owned(),
+            category: Category::Wichtig,
+            on_pole: true,
+            reason: "Mailingliste".to_owned(),
             extracted_code: None,
         };
     }
@@ -681,10 +678,6 @@ mod tests {
                 ..Default::default()
             },
             HeaderSignals {
-                list_id: Some("<list.example.org>".to_owned()),
-                ..Default::default()
-            },
-            HeaderSignals {
                 precedence: Some("bulk".to_owned()),
                 ..Default::default()
             },
@@ -712,6 +705,39 @@ mod tests {
             Category::System
         );
         assert_eq!(auto("no").category, Category::Wichtig);
+    }
+
+    #[test]
+    fn list_id_allein_ist_menschliche_mailingliste() {
+        let list = HeaderSignals {
+            list_id: Some("<eltern.schule.example>".to_owned()),
+            ..Default::default()
+        };
+        let result = classify_message(
+            Some("eltern@example.org".to_owned()),
+            Some("Treffen am Samstag".to_owned()),
+            None,
+            list.clone(),
+        );
+        assert_eq!(result.category, Category::Wichtig);
+        assert!(result.on_pole);
+        assert_eq!(result.reason, "Mailingliste");
+        for signals in [
+            HeaderSignals {
+                list_unsubscribe: Some("<mailto:leave@example.org>".to_owned()),
+                ..list.clone()
+            },
+            HeaderSignals {
+                precedence: Some("list".to_owned()),
+                ..list
+            },
+        ] {
+            let result = classify_message(None, Some("Treffen".to_owned()), None, signals);
+            assert_eq!(
+                (result.category, result.on_pole),
+                (Category::Newsletter, false)
+            );
+        }
     }
 
     #[test]
@@ -747,7 +773,7 @@ mod tests {
             ("Vertragsbestätigung", Category::Vertrag, false),
             ("Buchungsbestätigung Flug", Category::Ticket, true),
             ("Ihr Code: 482913", Category::AuthCode, true),
-            ("Newsletter abmelden", Category::Newsletter, false),
+            ("Newsletter abmelden", Category::Wichtig, true),
             ("Build fehlgeschlagen", Category::System, false),
             ("Sicherheitswarnung: neuer Login", Category::System, true),
         ] {
