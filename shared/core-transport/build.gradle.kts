@@ -20,7 +20,7 @@ val buildRustAndroid by tasks.registering(Exec::class) {
     commandLine(scriptsDir.file("build-rust-android.sh").asFile.absolutePath, rustJniLibsDir.get().asFile.absolutePath)
 }
 
-// The host build provides UniFFI metadata and the desktop native library.
+// Der Debug-Host-Build liefert die Metadaten für UniFFI.
 // Invoke cargo directly, since Windows can resolve "bash" to the WSL shim.
 val desktopLibrary = System.mapLibraryName("mail_transport")
 val hostLibrary = rustDir.file("target/debug/$desktopLibrary")
@@ -60,10 +60,19 @@ val desktopPrefix = when {
     desktopPlatform.startsWith("mac") -> "darwin-$desktopArch"
     else -> "linux-$desktopArch"
 }
+val releaseHostLibrary = rustDir.file("target/release/$desktopLibrary")
+val buildRustHostRelease by tasks.registering(Exec::class) {
+    group = "rust"
+    rustInputs()
+    outputs.file(releaseHostLibrary)
+    workingDir(rustDir.asFile)
+    commandLine("cargo", "build", "--locked", "--release", "--lib")
+}
+
 val stageDesktopNative by tasks.registering(Sync::class) {
-    dependsOn(buildRustHost)
+    dependsOn(buildRustHostRelease)
     into(desktopNativeDir)
-    into(desktopPrefix) { from(hostLibrary) }
+    into(desktopPrefix) { from(releaseHostLibrary) }
     doLast {
         check(desktopNativeDir.get().asFile.resolve("$desktopPrefix/$desktopLibrary").isFile) {
             "Die native Desktop-Bibliothek fehlt: $desktopLibrary"
