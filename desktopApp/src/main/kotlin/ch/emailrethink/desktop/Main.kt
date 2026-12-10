@@ -346,7 +346,10 @@ private class DesktopWindow : JFrame("Email Rethink") {
                         addActionListener {
                             if (valid()) {
                                 copyCode(code)
-                                setStatus("Code kopiert · Gültigkeit beim Absender prüfen")
+                                val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+                                setStatus(if (windows) {
+                                    "Code kopiert · Windows-Verlauf (Win+V) und Cloud-Sync können ihn speichern."
+                                } else "Code kopiert · Gültigkeit beim Absender prüfen")
                             } else {
                                 isEnabled = false
                                 text = "Code möglicherweise abgelaufen"
