@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -51,7 +53,19 @@ class LiveInboxService : Service() {
             return START_NOT_STICKY
         }
         val state = LiveMode.state.value
-        startForeground(NOTIFICATION_ID, notification(state.phase.label))
+        try {
+            startForeground(NOTIFICATION_ID, notification(state.phase.label),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+        } catch (_: IllegalStateException) {
+            state.accountId?.let { LiveMode.serviceStopped(this, it) }
+            stopSelf()
+            return START_NOT_STICKY
+        } catch (_: SecurityException) {
+            state.accountId?.let { LiveMode.serviceStopped(this, it) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val accountId = state.accountId
         if (accountId == null || state.phase.terminal) {
             stopSelf()
@@ -201,6 +215,18 @@ class LiveInboxService : Service() {
             .build()
     }
 
+    // Android 14 exposes the short-service callback; Android 15 the typed callback.
+    // Although specialUse has no dataSync quota, always honour either timeout.
+    override fun onTimeout(startId: Int) = stopAfterTimeout()
+    override fun onTimeout(startId: Int, fgsType: Int) = stopAfterTimeout()
+
+    private fun stopAfterTimeout() {
+        job?.cancel()
+        runningAccount?.let { LiveMode.update(this, it, LivePhase.Paused, "Android hat den Dienst zeitlich begrenzt.") }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         scope.cancel()
         runningAccount?.let { LiveMode.serviceStopped(this, it) }
@@ -216,7 +242,7 @@ class LiveInboxService : Service() {
 }
 
 /** Changing the default network cancels the active connection via collectLatest. */
-private fun connectedNetworks(manager: ConnectivityManager) = callbackFlow {
+private fun connectedNetworks(manager: ConnectivityManager) = callbackFlow<Network?> {
     val current = AtomicReference(manager.activeNetwork)
     val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
