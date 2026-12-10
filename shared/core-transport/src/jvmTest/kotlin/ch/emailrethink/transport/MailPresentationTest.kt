@@ -1,0 +1,35 @@
+package ch.emailrethink.transport
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class MailPresentationTest {
+    @Test
+    fun demoExercisesTheNativeClassifierAndEveryCategory() {
+        val classified = demoMailbox(10_000).map {
+            classifyMail(it.header.senderAddress, it.header.subject, it.body)
+        }
+        assertEquals(MailCategory.entries.toSet(), classified.map { it.category }.toSet())
+        assertEquals("482913", classified.first { it.category == MailCategory.CODE }.extractedCode)
+        assertEquals(7, classified.count(MailboxSection.ALL::includes))
+        assertEquals(1, classified.count(MailboxSection.NEWSLETTERS::includes))
+        assertFalse(MailboxSection.POLE.includes(classified.first { it.category == MailCategory.NEWSLETTER }))
+    }
+
+    @Test
+    fun explicitShorterCodeValidityWinsAndUnknownDatesAreRejected() {
+        assertTrue(codeIsCurrent(100, "Gültig für 2 Minuten.", 219))
+        assertFalse(codeIsCurrent(100, "Gültig für 2 Minuten.", 220))
+        assertFalse(codeIsCurrent(0, null, 10))
+        assertFalse(codeIsCurrent(100, null, 1_000))
+    }
+
+    @Test
+    fun invoiceFactsRequireExplicitValues() {
+        assertEquals(listOf(MailFact("Betrag", "CHF 59.90"), MailFact("Fälligkeit", "05.12.2026")),
+            mailFacts(MailCategory.INVOICE, "Betrag: CHF 59.90\nFällig am: 05.12.2026"))
+        assertTrue(mailFacts(MailCategory.INVOICE, "Eine neue Rechnung liegt vor.").isEmpty())
+    }
+}

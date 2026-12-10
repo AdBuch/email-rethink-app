@@ -86,22 +86,26 @@ fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
     if let Some(body) = body {
         text.push_str(body);
     }
-    let tokens: Vec<&str> = text
+    // Prefer a single unambiguous candidate. Words such as "Hallo" are
+    // never codes; multiple distinct numbers require manual inspection.
+    let mut candidates: Vec<&str> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|token| {
             let len = token.len();
-            (4..=8).contains(&len) && token.chars().all(|c| c.is_ascii_alphanumeric())
+            (4..=8).contains(&len)
+                && token.chars().any(|c| c.is_ascii_digit())
+                && token
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
         })
         .collect();
-    tokens
-        .iter()
-        .find(|token| token.chars().all(|c| c.is_ascii_digit()))
-        .or_else(|| {
-            tokens
-                .iter()
-                .find(|token| token.chars().any(|c| c.is_ascii_uppercase()))
-        })
-        .map(|token| (*token).to_owned())
+    candidates.sort_unstable();
+    candidates.dedup();
+    if candidates.len() == 1 {
+        Some(candidates[0].to_owned())
+    } else {
+        None
+    }
 }
 
 fn sender_local_part(sender_address: Option<&str>) -> String {
@@ -144,6 +148,11 @@ pub fn classify(input: &MailInput) -> Classification {
                 extracted_code: Some(code),
             };
         }
+        return Classification {
+            category: Category::Wichtig,
+            reason: "Authentifizierung vermutet; kein eindeutiger Code erkannt".to_owned(),
+            extracted_code: None,
+        };
     }
 
     let invoice_keywords = ["rechnung", "invoice", "facture", "fattura"];
@@ -279,6 +288,36 @@ pub fn classify(input: &MailInput) -> Classification {
     }
 }
 
+/// Stable UniFFI projection of the shared classification rules.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MailClassification {
+    pub category: String,
+    pub reason: String,
+    pub extracted_code: Option<String>,
+}
+
+#[uniffi::export]
+pub fn classify_message(
+    sender_address: Option<String>,
+    subject: Option<String>,
+    body_text: Option<String>,
+    has_list_unsubscribe: bool,
+    attachment_names: Vec<String>,
+) -> MailClassification {
+    let result = classify(&MailInput {
+        sender_address: sender_address.as_deref(),
+        subject: subject.as_deref(),
+        body_text: body_text.as_deref(),
+        has_list_unsubscribe,
+        attachment_names: &attachment_names,
+    });
+    MailClassification {
+        category: result.category.label().to_owned(),
+        reason: result.reason,
+        extracted_code: result.extracted_code,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +349,19 @@ mod tests {
         ));
         assert_eq!(result.category, Category::AuthCode);
         assert_eq!(result.extracted_code.as_deref(), Some("482913"));
+    }
+
+    #[test]
+    fn ambiguous_authentication_stays_visible_without_copyable_code() {
+        let result = classify_message(
+            Some("noreply@example.org".to_owned()),
+            Some("Ihr Code".to_owned()),
+            Some("Bestellnummer 1234, Code 987654".to_owned()),
+            false,
+            vec![],
+        );
+        assert_eq!(result.category, "Wichtig");
+        assert_eq!(result.extracted_code, None);
     }
 
     #[test]

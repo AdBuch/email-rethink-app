@@ -2,10 +2,11 @@ package ch.emailrethink.transport
 
 import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
+import ch.emailrethink.transport.rust.classifyMessage as rustClassifyMessage
 import ch.emailrethink.transport.rust.fetchBody as rustFetchBody
 import ch.emailrethink.transport.rust.fetchInbox as rustFetchInbox
 
-/** Android-Adapter: delegiert an den gemeinsamen Rust-Kern (UniFFI, ADR-006). */
+/** JVM-Adapter für Android und Desktop: delegiert an den gemeinsamen Rust-Kern (UniFFI, ADR-006). */
 class RustMailTransport : MailTransport {
     override suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int): InboxSnapshot =
         translatingErrors {
@@ -44,4 +45,14 @@ class RustMailTransport : MailTransport {
         } catch (error: MailException) {
             throw MailTransportException(MailErrorKind.fromRustName(error::class.simpleName))
         }
+}
+
+/** Classifies the available header and optional decoded body locally. */
+fun classifyMail(sender: String?, subject: String?, body: MailBody?): MailClassification {
+    val result = rustClassifyMessage(sender, subject, body?.text?.take(250_000), false, emptyList())
+    return MailClassification(
+        MailCategory.fromLabel(result.category),
+        result.reason,
+        result.extractedCode,
+    )
 }

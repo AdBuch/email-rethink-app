@@ -10,6 +10,7 @@ cd "$ROOT/rust/mail-transport"
 
 case "$(uname -s)" in
   Darwin) HOST_LIB="target/debug/libmail_transport.dylib" ;;
+  MINGW*|MSYS*|CYGWIN*) HOST_LIB="target/debug/mail_transport.dll" ;;
   *) HOST_LIB="target/debug/libmail_transport.so" ;;
 esac
 
