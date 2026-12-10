@@ -182,7 +182,7 @@ fun SetupScreen(state: Screen.Setup, onSubmit: (SetupInput) -> Unit, onDemo: () 
     }
 }
 
-private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert")
+private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert", onPole = true)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

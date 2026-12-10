@@ -8,23 +8,15 @@ enum class MailCategory(val label: String, val section: String, val hint: String
     TICKET("Ticket", "Tickets", "Buchung"),
     CODE("Code", "Codes", "Authentifizierung"),
     NEWSLETTER("Newsletter", "Kiosk", "Ausgabe"),
-    SYSTEM("Systemmail", "Status", "Anzeigetafel");
-
-    companion object {
-        fun fromLabel(label: String) = entries.firstOrNull { it.label == label } ?: IMPORTANT
-    }
+    SYSTEM("Systemmail", "Status", "Anzeigetafel"),
 }
 
 data class MailClassification(
     val category: MailCategory,
     val reason: String,
     val extractedCode: String? = null,
-) {
-    // Until deadlines and confidence are supported, never hide uncertain or
-    // potentially security-relevant items from the priority view.
-    val onPole: Boolean
-        get() = category != MailCategory.NEWSLETTER && category != MailCategory.CONTRACT
-}
+    val onPole: Boolean,
+)
 
 enum class MailboxSection(val title: String, val category: MailCategory? = null) {
     POLE("Pole Position"),

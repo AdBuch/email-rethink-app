@@ -1,6 +1,6 @@
 use crate::HeaderSignals;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Category {
     Wichtig,
     Rechnung,
@@ -23,13 +23,6 @@ impl Category {
             Category::System => "Systemmail",
         }
     }
-
-    pub fn pole_position(self) -> bool {
-        matches!(
-            self,
-            Category::Wichtig | Category::Rechnung | Category::Ticket
-        )
-    }
 }
 
 pub struct MailInput<'a> {
@@ -45,6 +38,7 @@ pub struct MailInput<'a> {
 
 pub struct Classification {
     pub category: Category,
+    pub on_pole: bool,
     pub reason: String,
     pub extracted_code: Option<String>,
 }
@@ -235,6 +229,7 @@ pub fn classify(input: &MailInput) -> Classification {
         if let Some(code) = find_code(input.subject, input.body_text) {
             return Classification {
                 category: Category::AuthCode,
+                on_pole: true,
                 reason: format!(
                     "Authentifizierung: Stichwort \"{keyword}\" und {}-stelliger Code erkannt",
                     code.len()
@@ -244,6 +239,7 @@ pub fn classify(input: &MailInput) -> Classification {
         }
         return Classification {
             category: Category::Wichtig,
+            on_pole: true,
             reason: "Authentifizierung vermutet; kein eindeutiger Code erkannt".to_owned(),
             extracted_code: None,
         };
@@ -270,6 +266,7 @@ pub fn classify(input: &MailInput) -> Classification {
     if invoice_signal {
         return Classification {
             category: Category::Rechnung,
+            on_pole: true,
             reason: "Rechnung: Rechnungs-Stichwort mit Betrag/Fälligkeit oder Rechnungs-PDF"
                 .to_owned(),
             extracted_code: None,
@@ -292,6 +289,7 @@ pub fn classify(input: &MailInput) -> Classification {
     if let Some(keyword) = contains_any(&hay, &contract_keywords) {
         return Classification {
             category: Category::Vertrag,
+            on_pole: false,
             reason: format!("Vertrag: Stichwort \"{keyword}\""),
             extracted_code: None,
         };
@@ -320,6 +318,7 @@ pub fn classify(input: &MailInput) -> Classification {
     if ticket_signal {
         return Classification {
             category: Category::Ticket,
+            on_pole: true,
             reason: if ticket_attachment {
                 "Ticket: .pkpass/.ics-Anhang erkannt".to_owned()
             } else {
@@ -335,6 +334,7 @@ pub fn classify(input: &MailInput) -> Classification {
     if input.has_list_unsubscribe || input.list_id.is_some() || bulk {
         return Classification {
             category: Category::Newsletter,
+            on_pole: false,
             reason: "Newsletter: List-Unsubscribe, List-ID oder Precedence bulk/list vorhanden"
                 .to_owned(),
             extracted_code: None,
@@ -345,6 +345,7 @@ pub fn classify(input: &MailInput) -> Classification {
     {
         return Classification {
             category: Category::Newsletter,
+            on_pole: false,
             reason: "Newsletter: Newsletter-Inhalt mit Abmeldelink".to_owned(),
             extracted_code: None,
         };
@@ -368,16 +369,40 @@ pub fn classify(input: &MailInput) -> Classification {
         "ci",
         "pipeline",
     ];
+    let security = contains_any(
+        &hay,
+        &[
+            "kontoaktivität",
+            "login-hinweis",
+            "neuer login",
+            "unbekannter login",
+            "neue anmeldung",
+            "verdächtige anmeldung",
+            "sicherheitswarnung",
+            "security alert",
+            "new sign-in",
+            "new login",
+            "unusual sign-in",
+            "suspicious activity",
+            "passwort geändert",
+            "password changed",
+            "password reset",
+            "passwort zurücksetzen",
+        ],
+    )
+    .is_some();
     let automated = input.auto_submitted.is_some_and(|value| {
         let token = value.split(';').next().unwrap_or_default().trim();
         !token.is_empty() && !token.eq_ignore_ascii_case("no")
     });
-    if automated
+    if security
+        || automated
         || contains_any(&local, &system_senders).is_some()
         || contains_any(&hay, &system_keywords).is_some()
     {
         return Classification {
             category: Category::System,
+            on_pole: security,
             reason: format!(
                 "Systemmail: Auto-Submitted, Absender \"{local}\" oder System-Stichwort"
             ),
@@ -387,6 +412,7 @@ pub fn classify(input: &MailInput) -> Classification {
 
     Classification {
         category: Category::Wichtig,
+        on_pole: true,
         reason: "Keine Massenversand-/System-Signale; als persönliche Korrespondenz angenommen"
             .to_owned(),
         extracted_code: None,
@@ -396,7 +422,8 @@ pub fn classify(input: &MailInput) -> Classification {
 /// Stable UniFFI projection of the shared classification rules.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailClassification {
-    pub category: String,
+    pub category: Category,
+    pub on_pole: bool,
     pub reason: String,
     pub extracted_code: Option<String>,
 }
@@ -419,7 +446,8 @@ pub fn classify_message(
         attachment_names: &signals.attachment_names,
     });
     MailClassification {
-        category: result.category.label().to_owned(),
+        category: result.category,
+        on_pole: result.on_pole,
         reason: result.reason,
         extracted_code: result.extracted_code,
     }
@@ -469,7 +497,7 @@ mod tests {
             Some("Code 1234, Code 987654".to_owned()),
             HeaderSignals::default(),
         );
-        assert_eq!(result.category, "Wichtig");
+        assert_eq!(result.category, Category::Wichtig);
         assert_eq!(result.extracted_code, None);
     }
 
@@ -598,7 +626,7 @@ mod tests {
             },
         ] {
             let result = classify_message(None, Some("Ausgabe".to_owned()), None, signals);
-            assert_eq!(result.category, "Newsletter");
+            assert_eq!(result.category, Category::Newsletter);
         }
         let auto = |value: &str| {
             classify_message(
@@ -611,8 +639,11 @@ mod tests {
                 },
             )
         };
-        assert_eq!(auto("auto-generated; owner=mail").category, "Systemmail");
-        assert_eq!(auto("no").category, "Wichtig");
+        assert_eq!(
+            auto("auto-generated; owner=mail").category,
+            Category::System
+        );
+        assert_eq!(auto("no").category, Category::Wichtig);
     }
 
     #[test]
@@ -637,7 +668,33 @@ mod tests {
             &[],
         ));
         assert_eq!(result.category, Category::Wichtig);
-        assert!(result.category.pole_position());
+        assert!(result.on_pole);
+    }
+
+    #[test]
+    fn pole_position_is_decided_once_by_rust() {
+        for (subject, expected, on_pole) in [
+            ("Hallo", Category::Wichtig, true),
+            ("Rechnung: CHF 55", Category::Rechnung, true),
+            ("Vertragsbestätigung", Category::Vertrag, false),
+            ("Buchungsbestätigung Flug", Category::Ticket, true),
+            ("Ihr Code: 482913", Category::AuthCode, true),
+            ("Newsletter abmelden", Category::Newsletter, false),
+            ("Build fehlgeschlagen", Category::System, false),
+            ("Sicherheitswarnung: neuer Login", Category::System, true),
+        ] {
+            let result = classify_message(
+                None,
+                Some(subject.to_owned()),
+                None,
+                HeaderSignals::default(),
+            );
+            assert_eq!(
+                (result.category, result.on_pole),
+                (expected, on_pole),
+                "{subject}"
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 package ch.emailrethink.transport
 
+import ch.emailrethink.transport.rust.Category
 import ch.emailrethink.transport.rust.HeaderSignals as RustHeaderSignals
 import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
@@ -58,8 +59,17 @@ fun classifyMail(sender: String?, subject: String?, body: MailBody?, signals: He
         signals.listUnsubscribe, signals.listId, signals.precedence, signals.autoSubmitted, signals.attachmentNames,
     ))
     return MailClassification(
-        MailCategory.fromLabel(result.category),
+        when (result.category) {
+            Category.WICHTIG -> MailCategory.IMPORTANT
+            Category.RECHNUNG -> MailCategory.INVOICE
+            Category.VERTRAG -> MailCategory.CONTRACT
+            Category.TICKET -> MailCategory.TICKET
+            Category.AUTH_CODE -> MailCategory.CODE
+            Category.NEWSLETTER -> MailCategory.NEWSLETTER
+            Category.SYSTEM -> MailCategory.SYSTEM
+        },
         result.reason,
         result.extractedCode,
+        result.onPole,
     )
 }

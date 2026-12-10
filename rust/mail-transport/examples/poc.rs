@@ -191,11 +191,11 @@ async fn run_greenmail(samples_dir: &Path) -> Vec<Entry> {
 fn print_report(entries: &[Entry]) {
     let pole: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| entry.classification.category.pole_position())
+        .filter(|entry| entry.classification.on_pole)
         .collect();
     let ablage: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| !entry.classification.category.pole_position())
+        .filter(|entry| !entry.classification.on_pole)
         .collect();
 
     println!("================ POLE POSITION ================");
