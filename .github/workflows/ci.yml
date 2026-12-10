@@ -19,6 +19,30 @@ jobs:
         working-directory: rust/mail-transport
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - name: Golden-Versionen bleiben unveränderlich
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Existing versioned fixtures are immutable. New outputs require a new
+          # versioned file, a bumped Rust rule version and an updated golden test.
+          changed=$(git diff --name-status --no-renames "$BASE_SHA" HEAD -- 'rust/mail-transport/tests/fixtures/classification-v*.tsv' | awk '$1 != "A"')
+          if [[ -n "$changed" ]]; then
+            echo "Bestehende Golden-Versionen dürfen nicht geändert oder gelöscht werden."
+            echo "$changed"
+            exit 1
+          fi
+          for fixture in rust/mail-transport/tests/fixtures/classification-v*.tsv; do
+            version=${fixture##*/classification-v}
+            version=${version%.tsv}
+            test "$(head -n 1 "$fixture")" = "# rules_version=$version"
+          done
+          before=$(git show "$BASE_SHA:rust/mail-transport/src/classify.rs" | sed -n '/^pub fn classification_rules_version()/ {n;s/ //g;p;}')
+          after=$(sed -n '/^pub fn classification_rules_version()/ {n;s/ //g;p;}' rust/mail-transport/src/classify.rs)
+          test "$after" -ge "$before"
       - name: Rust-Toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - name: Formatierung
@@ -26,7 +50,7 @@ jobs:
       - name: Lint
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - name: Unit-Tests
-        run: cargo test --locked --lib
+        run: cargo test --locked --lib --test classification_golden
       - name: Abhängigkeiten – kein aws-lc, nur ring (Review W4)
         run: |
           if cargo tree --locked -e normal -i aws-lc-sys >/dev/null 2>&1; then
