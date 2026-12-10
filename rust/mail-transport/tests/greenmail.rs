@@ -5,11 +5,17 @@
 //! Test-CA, die nur über das Feature `test-ca` als Vertrauensanker zugelassen wird.
 
 use mail_transport::{
-    testing::{fetch_body_with, fetch_inbox_with, open_session, TestOptions},
-    ImapAccount, MailError,
+    testing::{
+        fetch_body_with, fetch_inbox_with, open_session, wait_for_inbox_change_with, TestOptions,
+    },
+    IdleOutcome, ImapAccount, MailError,
 };
 use std::time::Duration;
-use tokio::net::TcpListener;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    time::{timeout, Instant},
+};
 
 // Zugangsdaten des lokalen Wegwerf-Testservers (tests/greenmail/compose.yaml).
 const TEST_PASSWORD: &str = "nur-lokaler-test";
@@ -475,4 +481,104 @@ async fn review_b4_widerlegt_header_fields_sind_ueber_header_lesbar() {
     let header = fetched[0].header().expect("header() liefert HEADER.FIELDS");
     assert!(String::from_utf8_lossy(header).contains("Sichtbar?"));
     let _ = session.logout().await;
+}
+
+#[tokio::test]
+async fn idle_meldet_append_unmittelbar() {
+    let user = "idlechange";
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let idle = tokio::spawn(async move {
+        wait_for_inbox_change_with(
+            &account("localhost", imaps_port(), user),
+            TEST_PASSWORD,
+            15,
+            trusted("INBOX"),
+            || {
+                let _ = ready_tx.send(());
+            },
+        )
+        .await
+    });
+    timeout(Duration::from_secs(10), ready_rx)
+        .await
+        .expect("IDLE bereit")
+        .expect("IDLE fortgesetzt");
+    let start = Instant::now();
+    append(
+        user,
+        "INBOX",
+        &plain_message("Neu während IDLE", "a@example.org", "Test"),
+    )
+    .await;
+    let outcome = timeout(Duration::from_secs(5), idle)
+        .await
+        .expect("IDLE-Änderung binnen 5 Sekunden")
+        .expect("IDLE-Task")
+        .expect("IDLE-Antwort");
+    assert_eq!(outcome, IdleOutcome::Changed);
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn idle_ohne_aenderung_laeuft_in_timeout() {
+    let start = Instant::now();
+    let result = timeout(
+        Duration::from_secs(10),
+        wait_for_inbox_change_with(
+            &account("localhost", imaps_port(), "idletimeout"),
+            TEST_PASSWORD,
+            2,
+            trusted("INBOX"),
+            || {},
+        ),
+    )
+    .await
+    .expect("IDLE beendet")
+    .expect("IDLE-Antwort");
+    assert_eq!(result, IdleOutcome::TimedOut);
+    assert!(start.elapsed() >= Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn idle_abbruch_schliesst_tls_socket() {
+    // The proxy forwards encrypted bytes unchanged and observes closure of the
+    // client-side TCP stream; no credentials or TLS data are inspected.
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Proxy");
+    let port = listener.local_addr().unwrap().port();
+    let proxy = tokio::spawn(async move {
+        let (client, _) = listener.accept().await.expect("IDLE-Client");
+        let server = TcpStream::connect(("127.0.0.1", imaps_port()))
+            .await
+            .expect("GreenMail");
+        let (mut client_read, mut client_write) = client.into_split();
+        let (mut server_read, mut server_write) = server.into_split();
+        tokio::select! {
+            result = tokio::io::copy(&mut client_read, &mut server_write) =>
+                result.is_ok() || result.is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionReset),
+            _ = tokio::io::copy(&mut server_read, &mut client_write) => false,
+        }
+    });
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let idle = tokio::spawn(async move {
+        wait_for_inbox_change_with(
+            &account("localhost", port, "idlecancel"),
+            TEST_PASSWORD,
+            60,
+            trusted("INBOX"),
+            || {
+                let _ = ready_tx.send(());
+            },
+        )
+        .await
+    });
+    timeout(Duration::from_secs(10), ready_rx)
+        .await
+        .expect("IDLE bereit")
+        .expect("IDLE fortgesetzt");
+    idle.abort();
+    assert!(idle.await.unwrap_err().is_cancelled());
+    assert!(timeout(Duration::from_secs(5), proxy)
+        .await
+        .expect("Socket wurde geschlossen")
+        .expect("Proxy-Task"));
 }
