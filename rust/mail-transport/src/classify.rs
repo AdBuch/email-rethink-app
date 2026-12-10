@@ -77,35 +77,81 @@ fn has_amount(haystack: &str) -> bool {
     })
 }
 
+// A candidate in the subject wins over an equally plausible body candidate.
+// Within a source prefer proximity to a code label; ambiguous best matches
+// remain visible as ordinary mail without a copyable code.
 fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
-    let mut text = String::new();
-    if let Some(subject) = subject {
-        text.push_str(subject);
-        text.push(' ');
-    }
-    if let Some(body) = body {
-        text.push_str(body);
-    }
-    // Prefer a single unambiguous candidate. Words such as "Hallo" are
-    // never codes; multiple distinct numbers require manual inspection.
-    let mut candidates: Vec<&str> = text
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|token| {
-            let len = token.len();
-            (4..=8).contains(&len)
+    fn candidates(text: &str) -> Vec<(String, Option<usize>)> {
+        let lower = text.to_lowercase();
+        // Ignore the footer and everything that follows it. Work on character
+        // indices so the 40-character window also works for accented text.
+        let cutoff = ["©", "impressum", "postfach", "gmbh", "llc"]
+            .iter()
+            .filter_map(|marker| lower.find(marker))
+            .min()
+            .map(|offset| lower[..offset].chars().count())
+            .unwrap_or(usize::MAX);
+        let chars: Vec<char> = text.chars().take(cutoff).collect();
+        let mut found = Vec::new();
+        let mut start = 0;
+        while start < chars.len() {
+            if !chars[start].is_alphanumeric() {
+                start += 1;
+                continue;
+            }
+            let mut end = start + 1;
+            while end < chars.len() && chars[end].is_alphanumeric() {
+                end += 1;
+            }
+            let token: String = chars[start..end].iter().collect();
+            if (4..=8).contains(&token.len())
                 && token.chars().any(|c| c.is_ascii_digit())
-                && token
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
-        })
-        .collect();
-    candidates.sort_unstable();
-    candidates.dedup();
-    if candidates.len() == 1 {
-        Some(candidates[0].to_owned())
-    } else {
-        None
+                && token.chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+                && !token.parse::<u32>().is_ok_and(|year| (1900..=2099).contains(&year) && token.len() == 4)
+            {
+                let context: String = chars[start.saturating_sub(40)..start].iter().collect::<String>().to_lowercase();
+                let distance = ["code", "lautet", "is", "ist", ":"]
+                    .iter()
+                    .filter_map(|marker| context.rmatch_indices(marker).find_map(|(offset, matched)| {
+                        let after = offset + matched.len();
+                        let next_is_word = context[after..].chars().next().is_some_and(char::is_alphanumeric);
+                        let previous_is_word = context[..offset].chars().next_back().is_some_and(char::is_alphanumeric);
+                        if next_is_word || (previous_is_word && *marker != "code" && *marker != ":") {
+                            None
+                        } else {
+                            Some(context[after..].chars().count())
+                        }
+                    }))
+                    .min();
+                found.push((token, distance));
+            }
+            start = end;
+        }
+        found
     }
+
+    let subject_candidates = candidates(subject.unwrap_or_default());
+    let body_candidates = candidates(body.unwrap_or_default());
+    for (items, contextual) in [
+        (&subject_candidates, true),
+        (&body_candidates, true),
+        (&subject_candidates, false),
+        (&body_candidates, false),
+    ] {
+        let best = items
+            .iter()
+            .filter_map(|(_, distance)| if contextual { *distance } else { Some(0) })
+            .min();
+        if let Some(best) = best {
+            let mut codes: Vec<_> = items.iter()
+                .filter(|(_, distance)| !contextual || *distance == Some(best))
+                .map(|(code, _)| code.as_str()).collect();
+            codes.sort_unstable();
+            codes.dedup();
+            return (codes.len() == 1).then(|| codes[0].to_owned());
+        }
+    }
+    None
 }
 
 fn sender_local_part(sender_address: Option<&str>) -> String {
@@ -127,6 +173,9 @@ pub fn classify(input: &MailInput) -> Classification {
         "anmeldecode",
         "bestätigungscode",
         "verifizierungscode",
+        "sicherheitscode",
+        "security code",
+        "code:",
         "verification code",
         "login-code",
         "login code",
@@ -356,12 +405,31 @@ mod tests {
         let result = classify_message(
             Some("noreply@example.org".to_owned()),
             Some("Ihr Code".to_owned()),
-            Some("Bestellnummer 1234, Code 987654".to_owned()),
+            Some("Code 1234, Code 987654".to_owned()),
             false,
             vec![],
         );
         assert_eq!(result.category, "Wichtig");
         assert_eq!(result.extracted_code, None);
+    }
+
+    #[test]
+    fn code_mails_with_gmail_and_gmx_footers() {
+        for (subject, body, expected) in [
+            ("Ihr Bestätigungscode", "Ihr Bestätigungscode lautet 482913.\n\n© 2026 Google LLC", "482913"),
+            ("GMX Sicherheitscode", "Code: 739204\n… Postfach 1180, 56401 Montabaur", "739204"),
+        ] {
+            let result = classify(&input(None, Some(subject), Some(body), false, &[]));
+            assert_eq!(result.extracted_code.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn code_prefers_subject_and_context_and_ignores_years() {
+        assert_eq!(find_code(Some("Code: 123456"), Some("Code: 654321")), Some("123456".to_owned()));
+        assert_eq!(find_code(None, Some("Bestellnummer 1234, Code 987654")), Some("987654".to_owned()));
+        assert_eq!(find_code(None, Some("Code: 2026. © 2025 Google LLC")), None);
+        assert_eq!(find_code(None, Some("Code 1234, Code 987654")), None);
     }
 
     #[test]
