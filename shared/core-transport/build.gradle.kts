@@ -20,17 +20,33 @@ val buildRustAndroid by tasks.registering(Exec::class) {
     commandLine(scriptsDir.file("build-rust-android.sh").asFile.absolutePath, rustJniLibsDir.get().asFile.absolutePath)
 }
 
-// Kotlin-Bindings aus dem Rust-Kern erzeugen (UniFFI).
+// The host build provides UniFFI metadata and the desktop native library.
+// Invoke cargo directly, since Windows can resolve "bash" to the WSL shim.
+val desktopLibrary = System.mapLibraryName("mail_transport")
+val hostLibrary = rustDir.file("target/debug/$desktopLibrary")
+val buildRustHost by tasks.registering(Exec::class) {
+    group = "rust"
+    rustInputs()
+    outputs.file(hostLibrary)
+    workingDir(rustDir.asFile)
+    commandLine("cargo", "build", "--locked", "--lib")
+}
+
 val generateUniffiKotlin by tasks.registering(Exec::class) {
     group = "rust"
     description = "Erzeugt die UniFFI-Kotlin-Bindings."
     rustInputs()
-    inputs.file(scriptsDir.file("generate-bindings.sh"))
+    dependsOn(buildRustHost)
+    inputs.file(hostLibrary)
     outputs.dir(uniffiKotlinDir)
-    commandLine("bash", scriptsDir.file("generate-bindings.sh").asFile.absolutePath, "kotlin", uniffiKotlinDir.get().asFile.absolutePath)
+    workingDir(rustDir.asFile)
+    commandLine(
+        "cargo", "run", "--locked", "--features", "bindgen", "--bin", "uniffi-bindgen", "--",
+        "generate", "--library", hostLibrary.asFile.absolutePath, "--language", "kotlin",
+        "--out-dir", uniffiKotlinDir.get().asFile.absolutePath, "--no-format",
+    )
 }
 
-// The desktop JVM uses the same UniFFI bindings and Rust library for its host OS.
 // JNA loads the native library from a host-specific resource inside the JVM jar.
 val desktopNativeDir = layout.buildDirectory.dir("desktopNative")
 val desktopPlatform = System.getProperty("os.name").lowercase()
@@ -44,22 +60,12 @@ val desktopPrefix = when {
     desktopPlatform.startsWith("mac") -> "darwin-$desktopArch"
     else -> "linux-$desktopArch"
 }
-val desktopLibrary = System.mapLibraryName("mail_transport")
-val stageDesktopNative by tasks.registering(Exec::class) {
-    group = "rust"
-    rustInputs()
-    dependsOn(generateUniffiKotlin)
-    outputs.dir(desktopNativeDir)
-    workingDir(rustDir.asFile)
-    commandLine("cargo", "build", "--locked", "--lib")
+val stageDesktopNative by tasks.registering(Sync::class) {
+    dependsOn(buildRustHost)
+    into(desktopNativeDir)
+    into(desktopPrefix) { from(hostLibrary) }
     doLast {
-        val target = desktopNativeDir.get().asFile
-        target.deleteRecursively()
-        project.copy {
-            from(rustDir.file("target/debug/$desktopLibrary"))
-            into(target.resolve(desktopPrefix))
-        }
-        check(target.resolve("$desktopPrefix/$desktopLibrary").isFile) {
+        check(desktopNativeDir.get().asFile.resolve("$desktopPrefix/$desktopLibrary").isFile) {
             "Die native Desktop-Bibliothek fehlt: $desktopLibrary"
         }
     }

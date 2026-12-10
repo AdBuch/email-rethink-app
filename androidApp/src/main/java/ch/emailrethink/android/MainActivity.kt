@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
             )
             MaterialTheme(colorScheme = palette) {
                 var section by rememberSaveable { mutableStateOf(MailboxSection.POLE.name) }
-                var query by rememberSaveable { mutableStateOf("") }
+                var query by androidx.compose.runtime.remember { mutableStateOf("") }
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val screen by viewModel.screen.collectAsState()
                     when (val current = screen) {
@@ -308,8 +308,8 @@ fun MessageScreen(state: Screen.Message, onBack: () -> Unit) {
     val context = LocalContext.current
     var copyFeedback by rememberSaveable(state.entry.id) { mutableStateOf(false) }
     var time by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis() / 1000) }
-    androidx.compose.runtime.LaunchedEffect(state.entry.id) {
-        while (true) {
+    androidx.compose.runtime.LaunchedEffect(state.entry.id, classification.extractedCode) {
+        while (classification.extractedCode != null) {
             time = System.currentTimeMillis() / 1000
             kotlinx.coroutines.delay(1_000)
         }
@@ -328,6 +328,7 @@ fun MessageScreen(state: Screen.Message, onBack: () -> Unit) {
             Text(
                 state.entry.subject?.takeIf { it.isNotBlank() } ?: "(kein Betreff)",
                 style = MaterialTheme.typography.titleLarge,
+                maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
             Text(senderLabel(state.entry, withAddress = true), style = MaterialTheme.typography.bodyMedium)
             Text(formatDate(state.entry.receivedAtEpochSeconds), style = MaterialTheme.typography.bodySmall)
@@ -341,7 +342,8 @@ fun MessageScreen(state: Screen.Message, onBack: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         facts.forEach { fact ->
                             Text(fact.label, style = MaterialTheme.typography.labelMedium)
-                            Text(fact.value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(fact.value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

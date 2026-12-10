@@ -26,9 +26,9 @@ eine Mailansicht mit „Warum hier?“, explizite Rechnungs-/Vertrags-/Buchungsd
 und Code-Karten. Ein Offline-Demo-Postfach mit sieben synthetischen Nachrichten
 ist ohne Konto verfügbar.
 
-Voraussetzungen: JDK 17, die im Rust-Toolchain-File fixierte Rust-Version, Bash
-(unter Windows z. B. Git Bash), für Android zusätzlich Android SDK 35 und
-NDK 27.3.13750724 sowie cargo-ndk 3.5.4.
+Voraussetzungen: JDK 17 und die im Rust-Toolchain-File fixierte Rust-Version.
+Für Android zusätzlich Bash, Android SDK 35, NDK 27.3.13750724 und cargo-ndk 3.5.4.
+Unter Windows ist `gradlew.bat` der Einstieg für den Desktop-Build.
 
 ```sh
 # Desktop auf dem jeweiligen Host bauen und starten

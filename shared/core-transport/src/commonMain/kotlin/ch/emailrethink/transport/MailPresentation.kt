@@ -75,7 +75,7 @@ fun demoMailbox(now: Long): List<DemoMessage> {
 /** Conservative copy window; an explicit shorter validity in the body wins. */
 fun codeIsCurrent(receivedAt: Long, text: String?, now: Long): Boolean {
     val minutes = Regex("""(?i)(\d{1,3})\s*(?:minuten|minutes|min\b)""")
-        .findAll(text.orEmpty()).mapNotNull { it.groupValues[1].toLongOrNull() }
+        .findAll(text.orEmpty().take(250_000)).mapNotNull { it.groupValues[1].toLongOrNull() }
         .minOrNull()?.coerceIn(0, 15) ?: 15L
     return receivedAt > 0 && now >= receivedAt && now - receivedAt < minutes * 60
 }
