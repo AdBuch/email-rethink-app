@@ -4,6 +4,7 @@ Native E-Mail-App für iPhone und Android, die das Postfach automatisch abarbeit
 
 ## Dokumentation
 
+- [Aktueller Stand](docs/STATUS.md)
 - [Spezifikation](docs/SPEZIFIKATION.md)
 - [Offene Punkte](docs/OFFENE-PUNKTE.md)
 - [Architekturentscheidungen (ADR)](docs/adr/)
@@ -56,4 +57,10 @@ oder einer neuen Regelversion erneut. Alle Nachrichten bleiben in
 beschriftete Textfelder angezeigt; der volle Mailtext bleibt darunter sichtbar.
 Die Code-Karte verwendet eine konservative Gültigkeitsprüfung (Android markiert
 die Zwischenablage sensitiv). Automatisches Löschen, Versand, OAuth,
-Wallet/Banking-Integration, KI und Push sind spätere Schritte.
+Wallet/Banking-Integration und KI sind spätere Schritte.
+
+Android synchronisiert periodisch via WorkManager. Über **Live** lässt sich
+zusätzlich IMAP IDLE einschalten (standardmässig aus); der normale Sync bleibt
+aktiv. Desktop nutzt IDLE nach erfolgreicher Kontoanmeldung bis zum Schliessen
+des Fensters oder Wechsel zum Demo-Modus. Die Zustellung erfolgt direkt über den
+Mailserver, ohne zusätzlichen Push-Server.
