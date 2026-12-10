@@ -66,15 +66,5 @@ object InboxSync {
         return SyncOutcome.Synced(synced.second)
     }
 
-    internal fun requiresAttention(kind: MailErrorKind) = kind in NEEDS_PERSON
-
-    private val NEEDS_PERSON = setOf(
-        MailErrorKind.INVALID_INPUT,
-        MailErrorKind.PLAINTEXT_PORT_REJECTED,
-        MailErrorKind.AUTHENTICATION_FAILED,
-        MailErrorKind.TLS_CERTIFICATE_UNTRUSTED,
-        MailErrorKind.TLS_CERTIFICATE_EXPIRED,
-        MailErrorKind.TLS_HOSTNAME_MISMATCH,
-        MailErrorKind.TLS_FAILED,
-    )
+    internal fun requiresAttention(kind: MailErrorKind) = kind.requiresAttention
 }
