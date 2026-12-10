@@ -311,10 +311,13 @@ fun MessageScreen(state: Screen.Message, onBack: () -> Unit) {
     val context = LocalContext.current
     var copyFeedback by rememberSaveable(state.entry.id) { mutableStateOf(false) }
     var time by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis() / 1000) }
-    androidx.compose.runtime.LaunchedEffect(state.entry.id, classification.extractedCode) {
-        while (classification.extractedCode != null) {
-            time = System.currentTimeMillis() / 1000
+    androidx.compose.runtime.LaunchedEffect(state.entry.id, classification.extractedCode, body?.text, state.inbox.demo) {
+        time = System.currentTimeMillis() / 1000
+        while (classification.extractedCode != null && !state.inbox.demo &&
+            codeIsCurrent(state.entry.receivedAtEpochSeconds, body?.text, time)
+        ) {
             kotlinx.coroutines.delay(1_000)
+            time = System.currentTimeMillis() / 1000
         }
     }
     Column(Modifier.fillMaxSize()) {
