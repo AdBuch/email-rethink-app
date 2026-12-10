@@ -260,7 +260,14 @@ private class DesktopWindow : JFrame("Email Rethink") {
     private fun applySnapshot(snapshot: InboxSnapshot) {
         val previous = if (validity == snapshot.uidValidity) messages.associateBy { it.header.uid } else emptyMap()
         validity = snapshot.uidValidity
-        messages = snapshot.headers.map { header -> present(header, previous[header.uid]?.body) }
+        messages = snapshot.headers.map { header ->
+            val old = previous[header.uid]
+            if (old != null && old.header.senderAddress == header.senderAddress &&
+                old.header.subject == header.subject && old.header.signals == header.signals
+            ) {
+                old.copy(header = header)
+            } else present(header, old?.body)
+        }
         populate()
         setStatus("Synchronisiert · ${messages.size} Nachrichten · Maildaten nur im Arbeitsspeicher")
     }

@@ -45,6 +45,15 @@ CREATE TABLE message_body (
   fetched_at INTEGER NOT NULL
 );
 
+CREATE TABLE mail_classification (
+  message_id TEXT NOT NULL PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  extracted_code TEXT,
+  on_pole INTEGER NOT NULL,
+  rules_version INTEGER NOT NULL
+);
+
 CREATE INDEX message_by_folder_uid ON message(folder_id, remote_uid DESC);
 CREATE INDEX folder_by_account ON folder(account_id);
 
@@ -130,3 +139,20 @@ ON CONFLICT(message_id) DO UPDATE SET
   text_content = excluded.text_content,
   html_content = excluded.html_content,
   fetched_at = excluded.fetched_at;
+
+
+selectClassification:
+SELECT * FROM mail_classification WHERE message_id = ?;
+
+upsertClassification:
+INSERT INTO mail_classification(message_id, category, reason, extracted_code, on_pole, rules_version)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(message_id) DO UPDATE SET
+  category = excluded.category,
+  reason = excluded.reason,
+  extracted_code = excluded.extracted_code,
+  on_pole = excluded.on_pole,
+  rules_version = excluded.rules_version;
+
+deleteClassification:
+DELETE FROM mail_classification WHERE message_id = ?;

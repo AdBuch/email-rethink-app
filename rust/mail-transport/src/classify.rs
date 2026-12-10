@@ -419,6 +419,12 @@ pub fn classify(input: &MailInput) -> Classification {
     }
 }
 
+/// Increment whenever classification rules or their output change.
+#[uniffi::export]
+pub fn classification_rules_version() -> u32 {
+    1
+}
+
 /// Stable UniFFI projection of the shared classification rules.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailClassification {

@@ -12,6 +12,7 @@ import ch.emailrethink.transport.MailBody
 import ch.emailrethink.transport.DemoMessage
 import ch.emailrethink.transport.MailClassification
 import ch.emailrethink.transport.classifyMail
+import ch.emailrethink.transport.classificationRulesVersion
 import ch.emailrethink.transport.demoMailbox
 import ch.emailrethink.transport.MailErrorKind
 import ch.emailrethink.transport.MailTransport
@@ -269,14 +270,22 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadInbox(current: InboxStore, accountId: String): Pair<List<InboxEntry>, Map<String, MailClassification>> {
         val entries = current.inbox(accountId, INBOX_LIMIT)
-        val classifications = entries.associate { entry ->
-            entry.id to classifyMail(entry.senderAddress, entry.subject, current.body(entry.id), entry.signals)
-        }
+        val version = classificationRulesVersion
+        val classifications = entries.mapNotNull { entry ->
+            current.getOrClassify(entry.id, version) { header, body ->
+                classifyMail(header.senderAddress, header.subject, body, header.signals)
+            }?.let { entry.id to it }
+        }.toMap()
         return entries to classifications
     }
 
     private suspend fun applyBody(entry: InboxEntry, body: MailBody) {
-        val classification = withContext(Dispatchers.Default) { classifyMail(entry.senderAddress, entry.subject, body, entry.signals) }
+        val current = store ?: return
+        val classification = withContext(Dispatchers.IO) {
+            current.getOrClassify(entry.id, classificationRulesVersion) { header, content ->
+                classifyMail(header.senderAddress, header.subject, content, header.signals)
+            }
+        } ?: return
         mutableScreen.update { shown ->
             when (shown) {
                 is Screen.Message -> {

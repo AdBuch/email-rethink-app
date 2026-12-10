@@ -6,6 +6,8 @@ import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
 import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.MailBody
+import ch.emailrethink.transport.MailCategory
+import ch.emailrethink.transport.MailClassification
 
 data class StoredAccount(
     val id: String,
@@ -98,8 +100,20 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                 queries.deleteVanishedMessages(folderId, uids.min(), uids)
             }
             snapshot.headers.forEach { header ->
+                val id = messageId(accountId, snapshot.uidValidity, header.uid)
+                val signals = header.signals
+                val names = encodeAttachmentNames(signals.attachmentNames)
+                val previous = queries.selectMessage(id).executeAsOneOrNull()
+                if (previous != null && (
+                        previous.sender_address != header.senderAddress || previous.subject != header.subject ||
+                        previous.list_unsubscribe != signals.listUnsubscribe || previous.list_id != signals.listId ||
+                        previous.precedence != signals.precedence || previous.auto_submitted != signals.autoSubmitted ||
+                        previous.attachment_names != names
+                    )) {
+                    queries.deleteClassification(id)
+                }
                 queries.upsertMessage(
-                    id = messageId(accountId, snapshot.uidValidity, header.uid),
+                    id = id,
                     folder_id = folderId,
                     remote_uid = header.uid,
                     message_id_header = header.messageId,
@@ -114,7 +128,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                     list_id = header.signals.listId,
                     precedence = header.signals.precedence,
                     auto_submitted = header.signals.autoSubmitted,
-                    attachment_names = encodeAttachmentNames(header.signals.attachmentNames),
+                    attachment_names = names,
                 )
             }
         }
@@ -149,9 +163,40 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
     fun saveBody(messageId: String, body: MailBody, nowEpochSeconds: Long) {
         database.transaction {
             if (queries.selectMessage(messageId).executeAsOneOrNull() != null) {
+                if (queries.selectBody(messageId).executeAsOneOrNull()?.text_content != body.text) {
+                    queries.deleteClassification(messageId)
+                }
                 queries.upsertBody(messageId, body.text, body.html, nowEpochSeconds)
             }
         }
+    }
+
+    /** Reuse the encrypted classification cache until the inputs or rule version change. */
+    fun getOrClassify(
+        messageId: String,
+        rulesVersion: Long,
+        classifier: (InboxEntry, MailBody?) -> MailClassification,
+    ): MailClassification? = database.transactionWithResult {
+        val cached = queries.selectClassification(messageId).executeAsOneOrNull()
+        if (cached != null && cached.rules_version == rulesVersion) {
+            return@transactionWithResult MailClassification(
+                MailCategory.valueOf(cached.category), cached.reason, cached.extracted_code, cached.on_pole != 0L,
+            )
+        }
+        val row = queries.selectMessage(messageId).executeAsOneOrNull()
+            ?: return@transactionWithResult null
+        val entry = InboxEntry(
+            row.id, row.remote_uid, row.uid_validity ?: 0L, row.sender, row.sender_address, row.subject,
+            row.received_at ?: 0L, row.is_read != 0L,
+            HeaderSignals(row.list_unsubscribe, row.list_id, row.precedence, row.auto_submitted,
+                decodeAttachmentNames(row.attachment_names)),
+        )
+        val result = classifier(entry, body(messageId))
+        queries.upsertClassification(
+            messageId, result.category.name, result.reason, result.extractedCode,
+            if (result.onPole) 1L else 0L, rulesVersion,
+        )
+        result
     }
 
     fun close() {

@@ -4,6 +4,7 @@ import ch.emailrethink.transport.rust.Category
 import ch.emailrethink.transport.rust.HeaderSignals as RustHeaderSignals
 import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
+import ch.emailrethink.transport.rust.classificationRulesVersion as rustClassificationRulesVersion
 import ch.emailrethink.transport.rust.classifyMessage as rustClassifyMessage
 import ch.emailrethink.transport.rust.fetchBody as rustFetchBody
 import ch.emailrethink.transport.rust.fetchInbox as rustFetchInbox
@@ -52,6 +53,8 @@ class RustMailTransport : MailTransport {
             throw MailTransportException(MailErrorKind.fromRustName(error::class.simpleName))
         }
 }
+
+val classificationRulesVersion: Long get() = rustClassificationRulesVersion().toLong()
 
 /** Classifies the available header and optional decoded body locally. */
 fun classifyMail(sender: String?, subject: String?, body: MailBody?, signals: HeaderSignals = HeaderSignals()): MailClassification {
