@@ -35,6 +35,7 @@ class LiveRestoreWorker(context: Context, params: WorkerParameters) : CoroutineW
         LiveMode.initialize(applicationContext)
         val state = LiveMode.state.value
         val accountId = state.accountId ?: return Result.success()
+        SyncScheduler.ensure(applicationContext)
         if (state.phase.terminal) return Result.success()
         LiveMode.requestStart(applicationContext, accountId)
         // Android 12+ may reject an FGS start from a background worker.

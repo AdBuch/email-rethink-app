@@ -53,6 +53,9 @@ object LiveMode {
     @Synchronized
     fun enable(context: Context, accountId: String) {
         initialize(context)
+        // The regular polling schedule is independent of IDLE and recovers
+        // changes during reconnects, server limitations or process downtime.
+        SyncScheduler.ensure(context)
         prefs(context).edit().putString("account", accountId).remove("pause").remove("detail").apply()
         mutableState.value = LiveState(accountId, LivePhase.WaitingForApp)
         requestStart(context, accountId)
