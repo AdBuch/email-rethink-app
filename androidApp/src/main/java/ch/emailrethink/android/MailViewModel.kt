@@ -5,7 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ch.emailrethink.store.InboxEntry
 import ch.emailrethink.store.InboxStore
-import ch.emailrethink.store.MailDatabaseFactory
 import ch.emailrethink.store.StoredAccount
 import ch.emailrethink.transport.ImapAccountConfig
 import ch.emailrethink.transport.MailBody
@@ -18,7 +17,6 @@ import ch.emailrethink.classify.demoMailbox
 import ch.emailrethink.transport.MailErrorKind
 import ch.emailrethink.transport.MailTransport
 import ch.emailrethink.transport.MailTransportException
-import ch.emailrethink.transport.RustMailTransport
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface Screen {
@@ -60,7 +59,7 @@ data class SetupInput(
 
 class MailViewModel(application: Application) : AndroidViewModel(application) {
     private val secrets = SecretStore(application)
-    private val transport: MailTransport = RustMailTransport()
+    private val transport: MailTransport = MailBackend.transport
     private var store: InboxStore? = null
     private var messageJob: Job? = null
     private var demoMessages = emptyMap<String, DemoMessage>()
@@ -70,7 +69,7 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val opened = withContext(Dispatchers.IO) { runCatching { openStore() } }
+            val opened = runCatching { MailBackend.store(application) }
             val current = opened.getOrNull()
             store = current
             if (current == null) {
@@ -83,28 +82,33 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
             if (account == null || secrets.password(account.id) == null) {
                 mutableScreen.value = Screen.Setup()
             } else {
+                SyncScheduler.ensure(application)
                 showInbox(account, refresh = true)
             }
         }
+        // A background sync stored new mail: show it without a network round trip.
+        viewModelScope.launch {
+            MailBackend.changes.collect { accountId -> reloadFromStore(accountId) }
+        }
     }
 
-    /**
-     * Öffnet die Datenbank mit dem Schlüssel aus dem Keystore. Ist der Schlüssel
-     * verloren (neues Gerät, Keystore zurückgesetzt), lässt sich die alte Datei
-     * nicht mehr lesen: Sie wird gelöscht und die App beginnt mit der
-     * Kontoeinrichtung neu – nie mit einer unverschlüsselten Datenbank (ADR-007).
-     */
-    private fun openStore(): InboxStore {
-        val context = getApplication<Application>()
-        val key = secrets.databaseKey()
-        if (key.created) MailDatabaseFactory.delete(context)
-        return try {
-            MailDatabaseFactory.open(context, key.bytes).also { it.account() }
+    private suspend fun reloadFromStore(accountId: String) {
+        val current = store ?: return
+        val (entries, classifications) = try {
+            withContext(Dispatchers.IO) { loadInbox(current, accountId) }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
-            if (error is ch.emailrethink.store.DatabaseNotEncryptedException) throw error
-            MailDatabaseFactory.delete(context)
-            secrets.reset()
-            MailDatabaseFactory.open(context, secrets.databaseKey().bytes)
+            return
+        }
+        mutableScreen.update { shown ->
+            when {
+                shown is Screen.Inbox && !shown.demo && shown.account.id == accountId ->
+                    shown.copy(entries = entries, classifications = classifications)
+                shown is Screen.Message && !shown.inbox.demo && shown.inbox.account.id == accountId ->
+                    shown.copy(inbox = shown.inbox.copy(entries = entries, classifications = classifications))
+                else -> shown
+            }
         }
     }
 
@@ -124,15 +128,18 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 // Erst prüfen, dann speichern: Ein Konto wird nur nach erfolgreicher Anmeldung angelegt.
                 val snapshot = transport.fetchInbox(account.toConfig(), input.password, INBOX_LIMIT)
-                withContext(Dispatchers.IO) {
-                    current.account()?.let { old ->
-                        current.deleteAccount(old.id)
-                        secrets.deletePassword(old.id)
+                MailBackend.syncLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        current.account()?.let { old ->
+                            current.deleteAccount(old.id)
+                            secrets.deletePassword(old.id)
+                        }
+                        secrets.savePassword(account.id, input.password)
+                        current.saveAccount(account)
+                        current.applySnapshot(account.id, snapshot)
                     }
-                    secrets.savePassword(account.id, input.password)
-                    current.saveAccount(account)
-                    current.applySnapshot(account.id, snapshot)
                 }
+                SyncScheduler.ensure(getApplication())
                 showInbox(account, refresh = false)
             } catch (error: CancellationException) {
                 throw error
@@ -169,8 +176,10 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
             val error = try {
                 val password = secrets.password(account.id)
                     ?: throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED)
-                val snapshot = transport.fetchInbox(account.toConfig(), password, INBOX_LIMIT)
-                withContext(Dispatchers.IO) { current.applySnapshot(account.id, snapshot) }
+                MailBackend.syncLock.withLock {
+                    val snapshot = transport.fetchInbox(account.toConfig(), password, INBOX_LIMIT)
+                    withContext(Dispatchers.IO) { current.applySnapshot(account.id, snapshot) }
+                }
                 null
             } catch (error: CancellationException) {
                 throw error
@@ -254,9 +263,12 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
         mutableScreen.value = Screen.Setup(busy = true)
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    current.deleteAccount(inbox.account.id)
-                    secrets.deletePassword(inbox.account.id)
+                SyncScheduler.cancel(getApplication())
+                MailBackend.syncLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        current.deleteAccount(inbox.account.id)
+                        secrets.deletePassword(inbox.account.id)
+                    }
                 }
                 mutableScreen.value = Screen.Setup()
             } catch (error: CancellationException) {
@@ -319,11 +331,9 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun StoredAccount.toConfig() = ImapAccountConfig(host, port, username)
 
-    override fun onCleared() {
-        store?.close()
-    }
+    // The store is process-wide (MailBackend) and shared with the background sync: don't close it here.
 
     private companion object {
-        const val INBOX_LIMIT = 50
+        const val INBOX_LIMIT = MailBackend.INBOX_LIMIT
     }
 }
