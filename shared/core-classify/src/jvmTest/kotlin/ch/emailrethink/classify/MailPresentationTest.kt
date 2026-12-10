@@ -27,6 +27,16 @@ class MailPresentationTest {
     }
 
     @Test
+    fun onlyValiditySentencesSetCodeWindow() {
+        assertTrue(codeIsCurrent(100, "Lesezeit 3 Min. Ihr Code ist 10 Minuten gültig.", 699))
+        assertFalse(codeIsCurrent(100, "Lesezeit 3 Min. Ihr Code ist 10 Minuten gültig.", 700))
+        assertTrue(codeIsCurrent(100, "Lesezeit 3 Min.", 999))
+        assertFalse(codeIsCurrent(100, "The code expires in 2 minutes.", 220))
+        assertTrue(codeIsCurrent(100, "Der Code läuft in 4 Minuten ab.", 339))
+        assertFalse(codeIsCurrent(100, "Der Code läuft in 4 Minuten ab.", 340))
+    }
+
+    @Test
     fun invoiceFactsRequireExplicitValues() {
         assertEquals(listOf(MailFact("Betrag", "CHF 59.90"), MailFact("Fälligkeit", "05.12.2026")),
             mailFacts(MailCategory.INVOICE, "Betrag: CHF 59.90\nFällig am: 05.12.2026"))

@@ -43,8 +43,13 @@ data class DemoMessage(val header: MailHeader, val body: MailBody)
 
 /** Conservative copy window; an explicit shorter validity in the body wins. */
 fun codeIsCurrent(receivedAt: Long, text: String?, now: Long): Boolean {
-    val minutes = Regex("""(?i)(\d{1,3})\s*(?:minuten|minutes|min\b)""")
-        .findAll(text.orEmpty().take(250_000)).mapNotNull { it.groupValues[1].toLongOrNull() }
+    val validity = Regex("""\b(?:gültig|valid|expires|läuft\b.*\bab)\b""", RegexOption.IGNORE_CASE)
+    val duration = Regex("""\b(\d{1,3})\s*(?:minuten|minutes|min)\b""", RegexOption.IGNORE_CASE)
+    val minutes = text.orEmpty().take(250_000).split('.', '!', '?', '\r', '\n')
+        .asSequence()
+        .filter { validity.containsMatchIn(it) }
+        .flatMap { duration.findAll(it) }
+        .mapNotNull { it.groupValues[1].toLongOrNull() }
         .minOrNull()?.coerceIn(0, 15) ?: 15L
     return receivedAt > 0 && now >= receivedAt && now - receivedAt < minutes * 60
 }
