@@ -1,5 +1,6 @@
 package ch.emailrethink.transport
 
+import ch.emailrethink.transport.rust.HeaderSignals as RustHeaderSignals
 import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
 import ch.emailrethink.transport.rust.classifyMessage as rustClassifyMessage
@@ -23,6 +24,10 @@ class RustMailTransport : MailTransport {
                         internalDateEpochSeconds = it.internalDateEpochSeconds,
                         messageId = it.messageId,
                         seen = it.seen,
+                        signals = HeaderSignals(
+                            it.signals.listUnsubscribe, it.signals.listId, it.signals.precedence,
+                            it.signals.autoSubmitted, it.signals.attachmentNames,
+                        ),
                     )
                 },
             )
@@ -48,8 +53,10 @@ class RustMailTransport : MailTransport {
 }
 
 /** Classifies the available header and optional decoded body locally. */
-fun classifyMail(sender: String?, subject: String?, body: MailBody?): MailClassification {
-    val result = rustClassifyMessage(sender, subject, body?.text?.take(250_000), false, emptyList())
+fun classifyMail(sender: String?, subject: String?, body: MailBody?, signals: HeaderSignals = HeaderSignals()): MailClassification {
+    val result = rustClassifyMessage(sender, subject, body?.text?.take(250_000), RustHeaderSignals(
+        signals.listUnsubscribe, signals.listId, signals.precedence, signals.autoSubmitted, signals.attachmentNames,
+    ))
     return MailClassification(
         MailCategory.fromLabel(result.category),
         result.reason,

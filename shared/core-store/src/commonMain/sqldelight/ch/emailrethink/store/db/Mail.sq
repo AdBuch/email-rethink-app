@@ -30,6 +30,11 @@ CREATE TABLE message (
   received_at INTEGER,
   is_read INTEGER NOT NULL DEFAULT 0,
   snippet TEXT,
+  list_unsubscribe TEXT,
+  list_id TEXT,
+  precedence TEXT,
+  auto_submitted TEXT,
+  attachment_names TEXT NOT NULL DEFAULT '',
   UNIQUE(folder_id, remote_uid)
 );
 
@@ -99,8 +104,8 @@ deleteVanishedMessages:
 DELETE FROM message WHERE folder_id = ? AND remote_uid >= ? AND remote_uid NOT IN ?;
 
 upsertMessage:
-INSERT INTO message(id, folder_id, remote_uid, message_id_header, sender, sender_address, subject, sent_at, received_at, is_read, snippet)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO message(id, folder_id, remote_uid, message_id_header, sender, sender_address, subject, sent_at, received_at, is_read, snippet, list_unsubscribe, list_id, precedence, auto_submitted, attachment_names)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   message_id_header = excluded.message_id_header,
   sender = excluded.sender,
@@ -108,7 +113,12 @@ ON CONFLICT(id) DO UPDATE SET
   subject = excluded.subject,
   sent_at = excluded.sent_at,
   received_at = excluded.received_at,
-  is_read = excluded.is_read;
+  is_read = excluded.is_read,
+  list_unsubscribe = excluded.list_unsubscribe,
+  list_id = excluded.list_id,
+  precedence = excluded.precedence,
+  auto_submitted = excluded.auto_submitted,
+  attachment_names = excluded.attachment_names;
 
 selectBody:
 SELECT * FROM message_body WHERE message_id = ?;

@@ -4,6 +4,7 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
+import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.MailBody
 
 data class StoredAccount(
@@ -24,6 +25,7 @@ data class InboxEntry(
     /** Unix-Zeit in Sekunden; 0 = unbekannt. */
     val receivedAtEpochSeconds: Long,
     val seen: Boolean,
+    val signals: HeaderSignals = HeaderSignals(),
 )
 
 class DatabaseNotEncryptedException :
@@ -108,6 +110,11 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                     received_at = header.internalDateEpochSeconds.takeIf { it > 0 },
                     is_read = if (header.seen) 1L else 0L,
                     snippet = null,
+                    list_unsubscribe = header.signals.listUnsubscribe,
+                    list_id = header.signals.listId,
+                    precedence = header.signals.precedence,
+                    auto_submitted = header.signals.autoSubmitted,
+                    attachment_names = encodeAttachmentNames(header.signals.attachmentNames),
                 )
             }
         }
@@ -126,6 +133,8 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                 subject = it.subject,
                 receivedAtEpochSeconds = it.received_at ?: 0L,
                 seen = it.is_read != 0L,
+                signals = HeaderSignals(it.list_unsubscribe, it.list_id, it.precedence,
+                    it.auto_submitted, decodeAttachmentNames(it.attachment_names)),
             )
         }
 
@@ -183,5 +192,22 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                 throw DatabaseNotEncryptedException()
             }
         }
+    }
+}
+
+// Length prefixes preserve all filename characters, including delimiters and Unicode.
+private fun encodeAttachmentNames(names: List<String>): String =
+    names.distinct().sorted().joinToString("") { "${it.length}:$it" }
+
+private fun decodeAttachmentNames(encoded: String): List<String> = buildList {
+    var offset = 0
+    while (offset < encoded.length) {
+        val separator = encoded.indexOf(':', offset)
+        require(separator >= offset)
+        val length = encoded.substring(offset, separator).toInt()
+        val start = separator + 1
+        require(length in 0..(encoded.length - start))
+        add(encoded.substring(start, start + length))
+        offset = start + length
     }
 }

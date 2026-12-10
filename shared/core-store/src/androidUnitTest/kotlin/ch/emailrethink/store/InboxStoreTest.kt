@@ -3,6 +3,7 @@ package ch.emailrethink.store
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
+import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.MailBody
 import ch.emailrethink.transport.MailHeader
 import java.util.Properties
@@ -50,6 +51,15 @@ class InboxStoreTest {
         assertEquals("drei", inbox.first().subject)
         assertEquals(7L, inbox.first().uidValidity)
         assertEquals(2, store.inbox(account.id, 2).size)
+    }
+
+    @Test
+    fun headerSignaleBleibenErhalten() {
+        val store = newStore()
+        val signals = HeaderSignals("<mailto:list@example.org>", "<list.example.org>", "bulk",
+            "auto-generated", listOf("1:Rechnung.pdf", "Zürich.pkpass"))
+        store.applySnapshot(account.id, snapshot(7, header(1, "Ausgabe").copy(signals = signals)))
+        assertEquals(signals, store.inbox(account.id, 50).single().signals)
     }
 
     @Test

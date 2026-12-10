@@ -1,11 +1,12 @@
 //! IMAP-Ablauf: verbinden, anmelden, Kopfdaten und Inhalte per UID lesen.
 
 use crate::{
-    mime, tls, ImapAccount, InboxSnapshot, MailBody, MailError, MailHeader, MAX_BODY_BYTES,
-    MAX_HEADERS,
+    mime, tls, HeaderSignals, ImapAccount, InboxSnapshot, MailBody, MailError, MailHeader,
+    MAX_BODY_BYTES, MAX_HEADERS,
 };
 use async_imap::{
     error::Error as ImapError,
+    imap_proto::BodyStructure,
     types::{Fetch, Flag},
     Session,
 };
@@ -16,7 +17,7 @@ use tokio_rustls::{client::TlsStream, rustls::pki_types::ServerName};
 
 pub(crate) type ImapSession = Session<TlsStream<TcpStream>>;
 
-const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE)";
+const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)] BODYSTRUCTURE)";
 
 /// Interne Stellschrauben. Die Apps verwenden immer [`Options::production`].
 #[derive(Debug, Clone)]
@@ -249,7 +250,73 @@ fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
             .and_then(|envelope| envelope.message_id.as_deref())
             .map(|id| String::from_utf8_lossy(id).into_owned()),
         seen: fetch.flags().any(|flag| matches!(flag, Flag::Seen)),
+        signals: header_signals(fetch),
     })
+}
+
+fn header_signals(fetch: &Fetch) -> HeaderSignals {
+    let message = fetch
+        .header()
+        .and_then(|raw| mail_parser::MessageParser::default().parse(raw));
+    let field = |name: &str| {
+        message.as_ref().and_then(|message| {
+            message.headers().get(name).map(|header| {
+                String::from_utf8_lossy(header.raw_value())
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        })
+    };
+    let mut attachment_names = Vec::new();
+    if let Some(structure) = fetch.bodystructure() {
+        collect_attachment_names(structure, &mut attachment_names);
+    }
+    attachment_names.sort_unstable();
+    attachment_names.dedup();
+    HeaderSignals {
+        list_unsubscribe: field("list-unsubscribe"),
+        list_id: field("list-id"),
+        precedence: field("precedence"),
+        auto_submitted: field("auto-submitted"),
+        attachment_names,
+    }
+}
+
+fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<String>) {
+    let common = match structure {
+        BodyStructure::Basic { common, .. }
+        | BodyStructure::Text { common, .. }
+        | BodyStructure::Message { common, .. }
+        | BodyStructure::Multipart { common, .. } => common,
+    };
+    let filename = common
+        .disposition
+        .as_ref()
+        .and_then(|disposition| disposition.params.as_ref())
+        .and_then(|params| {
+            params
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("filename"))
+        })
+        .or_else(|| {
+            common.ty.params.as_ref().and_then(|params| {
+                params
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case("name"))
+            })
+        });
+    if let Some((_, value)) = filename {
+        let decoded = mime::decode_header_text(value.as_bytes());
+        if !decoded.trim().is_empty() {
+            names.push(decoded);
+        }
+    }
+    if let BodyStructure::Multipart { bodies, .. } = structure {
+        for body in bodies {
+            collect_attachment_names(body, names);
+        }
+    }
 }
 
 async fn read_body(

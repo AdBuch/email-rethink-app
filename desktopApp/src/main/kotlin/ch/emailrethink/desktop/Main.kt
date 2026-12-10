@@ -22,7 +22,7 @@ private val accent = Color(0x146B65)
 fun main(args: Array<String>) {
     if ("--smoke-test" in args) {
         val categories = demoMailbox(Instant.now().epochSecond).map {
-            classifyMail(it.header.senderAddress, it.header.subject, it.body).category
+            classifyMail(it.header.senderAddress, it.header.subject, it.body, it.header.signals).category
         }
         check(categories.toSet() == MailCategory.entries.toSet()) { "Demo-Kategorien: $categories" }
         println("Desktop: Rust/UniFFI geladen, alle sieben Demo-Kategorien erkannt.")
@@ -41,7 +41,7 @@ private data class DesktopMessage(
 )
 
 private fun present(header: MailHeader, body: MailBody? = null) =
-    DesktopMessage(header, body, classifyMail(header.senderAddress, header.subject, body))
+    DesktopMessage(header, body, classifyMail(header.senderAddress, header.subject, body, header.signals))
 
 private class DesktopWindow : JFrame("Email Rethink") {
     private val transport: MailTransport = RustMailTransport()

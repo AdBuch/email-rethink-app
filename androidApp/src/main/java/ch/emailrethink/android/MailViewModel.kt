@@ -148,11 +148,11 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
         val entries = samples.map { sample ->
             val header = sample.header
             InboxEntry("demo:${header.uid}", header.uid, 0, header.senderName, header.senderAddress,
-                header.subject, header.internalDateEpochSeconds, header.seen)
+                header.subject, header.internalDateEpochSeconds, header.seen, header.signals)
         }
         demoMessages = entries.zip(samples).associate { (entry, sample) -> entry.id to sample }
         val classifications = entries.associate { entry ->
-            entry.id to classifyMail(entry.senderAddress, entry.subject, demoMessages.getValue(entry.id).body)
+            entry.id to classifyMail(entry.senderAddress, entry.subject, demoMessages.getValue(entry.id).body, entry.signals)
         }
         mutableScreen.value = Screen.Inbox(account, entries, classifications = classifications, demo = true)
     }
@@ -270,13 +270,13 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadInbox(current: InboxStore, accountId: String): Pair<List<InboxEntry>, Map<String, MailClassification>> {
         val entries = current.inbox(accountId, INBOX_LIMIT)
         val classifications = entries.associate { entry ->
-            entry.id to classifyMail(entry.senderAddress, entry.subject, current.body(entry.id))
+            entry.id to classifyMail(entry.senderAddress, entry.subject, current.body(entry.id), entry.signals)
         }
         return entries to classifications
     }
 
     private suspend fun applyBody(entry: InboxEntry, body: MailBody) {
-        val classification = withContext(Dispatchers.Default) { classifyMail(entry.senderAddress, entry.subject, body) }
+        val classification = withContext(Dispatchers.Default) { classifyMail(entry.senderAddress, entry.subject, body, entry.signals) }
         mutableScreen.update { shown ->
             when (shown) {
                 is Screen.Message -> {
