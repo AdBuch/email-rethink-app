@@ -179,9 +179,13 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
     ): MailClassification? = database.transactionWithResult {
         val cached = queries.selectClassification(messageId).executeAsOneOrNull()
         if (cached != null && cached.rules_version == rulesVersion) {
-            return@transactionWithResult MailClassification(
-                MailCategory.valueOf(cached.category), cached.reason, cached.extracted_code, cached.on_pole != 0L,
-            )
+            val category = MailCategory.entries.firstOrNull { it.name == cached.category }
+            if (category != null) {
+                return@transactionWithResult MailClassification(
+                    category, cached.reason, cached.extracted_code, cached.on_pole != 0L,
+                )
+            }
+            queries.deleteClassification(messageId)
         }
         val row = queries.selectMessage(messageId).executeAsOneOrNull()
             ?: return@transactionWithResult null
