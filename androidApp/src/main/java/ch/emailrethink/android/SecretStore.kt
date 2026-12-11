@@ -33,14 +33,29 @@ class SecretStore(context: Context) {
         return DatabaseKey(key, created = true)
     }
 
-    fun savePassword(accountId: String, password: String) =
+    fun savePassword(accountId: String, password: String) {
         write(passwordName(accountId), password.toByteArray(Charsets.UTF_8))
+        check(preferences.edit().remove(invalidName(accountId)).commit())
+    }
+
+    fun credentialsInvalid(accountId: String): Boolean = preferences.getBoolean(invalidName(accountId), false)
+
+    /** Prozessweite Sperre: nur der erste Fehler löst eine Benachrichtigung aus. */
+    fun markCredentialsInvalid(accountId: String): Boolean = synchronized(authLock) {
+        if (credentialsInvalid(accountId)) false
+        else {
+            check(preferences.edit().putBoolean(invalidName(accountId), true).commit())
+            true
+        }
+    }
+
+    private fun invalidName(accountId: String) = "ungueltig:$accountId"
 
     fun password(accountId: String): String? =
         read(passwordName(accountId))?.toString(Charsets.UTF_8)
 
     fun deletePassword(accountId: String) {
-        preferences.edit().remove(passwordName(accountId)).apply()
+        preferences.edit().remove(passwordName(accountId)).remove(invalidName(accountId)).apply()
     }
 
     /** Verwirft alle Geheimnisse, z. B. wenn der Keystore-Schlüssel verloren ist. */
@@ -94,6 +109,7 @@ class SecretStore(context: Context) {
     }
 
     private companion object {
+        val authLock = Any()
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "email-rethink-geheimnisse-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

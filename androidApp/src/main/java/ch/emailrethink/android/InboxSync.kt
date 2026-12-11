@@ -31,19 +31,18 @@ object InboxSync {
      */
     suspend fun run(context: Context, expectedAccountId: String? = null): SyncOutcome {
         val store = MailBackend.store(context)
-        val secrets = SecretStore(context.applicationContext)
         // Account/password are read under the same lock as setup/removal. A
         // stale IDLE callback must never sync a different or deleted account.
         val synced = try {
             MailBackend.syncLock.withLock {
                 val account = withContext(Dispatchers.IO) { store.account() } ?: return SyncOutcome.NoAccount
                 if (expectedAccountId != null && account.id != expectedAccountId) return SyncOutcome.NoAccount
-                val password = secrets.password(account.id)
-                    ?: return SyncOutcome.NeedsAttention(MailErrorKind.AUTHENTICATION_FAILED)
                 val (known, before) = withContext(Dispatchers.IO) {
                     store.hasInboxSnapshot(account.id) to store.inbox(account.id, MailBackend.INBOX_LIMIT).mapTo(HashSet()) { it.id }
                 }
-                val snapshot = MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                val snapshot = MailBackend.withLogin(context, account.id) { password ->
+                    MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                }
                 val fresh = withContext(Dispatchers.IO) {
                     store.applySnapshot(account.id, snapshot)
                     if (!known) emptyList()

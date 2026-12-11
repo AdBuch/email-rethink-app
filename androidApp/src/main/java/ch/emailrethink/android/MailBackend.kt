@@ -64,5 +64,22 @@ object MailBackend {
 
     fun StoredAccount.toConfig() = ImapAccountConfig(host, port, username)
 
+    /** Aufrufer halten syncLock während des Login-Versuchs. */
+    suspend fun <T> withLogin(context: Context, accountId: String, operation: suspend (String) -> T): T {
+        val secrets = SecretStore(context)
+        return ch.emailrethink.transport.LoginGuard(
+            { secrets.credentialsInvalid(accountId) },
+            {
+                if (secrets.markCredentialsInvalid(accountId)) {
+                    MailNotifier.notifyAuthenticationFailed(context)
+                    notifyChanged(accountId)
+                }
+            },
+        ).run {
+            operation(secrets.password(accountId)
+                ?: throw ch.emailrethink.transport.MailTransportException(ch.emailrethink.transport.MailErrorKind.AUTHENTICATION_FAILED))
+        }
+    }
+
     const val INBOX_LIMIT = 50
 }

@@ -63,6 +63,20 @@ object MailNotifier {
         }
     }
 
+    fun notifyAuthenticationFailed(context: Context) {
+        if (!allowed(context)) return
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_POLE)
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle("Anmeldung fehlgeschlagen – Passwort prüfen")
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
+        notifySafely(NotificationManagerCompat.from(context), 84622, notification)
+    }
+
     private fun allowed(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

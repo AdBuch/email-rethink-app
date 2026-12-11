@@ -130,6 +130,7 @@ class LiveInboxService : Service() {
                     withContext(Dispatchers.IO) {
                         val account = MailBackend.store(this@LiveInboxService).account()
                         if (account?.id != accountId) null
+                        else if (SecretStore(applicationContext).credentialsInvalid(accountId)) throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED)
                         else account.toConfig() to (SecretStore(applicationContext).password(accountId)
                             ?: throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED))
                     }
@@ -140,7 +141,7 @@ class LiveInboxService : Service() {
                     return
                 }
                 status(accountId, LivePhase.Waiting)
-                when (MailBackend.transport.waitForInboxChange(credentials.first, credentials.second)) {
+                when (MailBackend.withLogin(this, accountId) { password -> MailBackend.transport.waitForInboxChange(credentials.first, password) }) {
                     IdleOutcome.Changed, IdleOutcome.TimedOut -> {
                         // A timeout also reconciles changes arriving between two IDLE sessions.
                         syncRequired = true

@@ -314,7 +314,15 @@ private class DesktopWindow : JFrame("Email Rethink") {
                     throw error
                 } catch (error: MailTransportException) {
                     if (error.kind.requiresAttention) {
-                        report("Live pausiert · ${error.kind.userMessage}", true)
+                        SwingUtilities.invokeLater {
+                            if (generation == liveGeneration) {
+                                if (error.kind == MailErrorKind.AUTHENTICATION_FAILED) {
+                                    password = null
+                                    stopLive()
+                                }
+                                setStatus("Live pausiert · ${error.kind.userMessage}", true)
+                            }
+                        }
                         break
                     }
                     report("Live: Verbindung unterbrochen · neuer Versuch folgt", true)
@@ -477,6 +485,10 @@ private class DesktopWindow : JFrame("Email Rethink") {
                     success(get())
                 } catch (error: Exception) {
                     val cause = error.cause ?: error
+                    if ((cause as? MailTransportException)?.kind == MailErrorKind.AUTHENTICATION_FAILED) {
+                        password = null
+                        stopLive()
+                    }
                     val message = (cause as? MailTransportException)?.kind?.userMessage
                         ?: MailErrorKind.UNKNOWN.userMessage
                     setStatus(message, true)

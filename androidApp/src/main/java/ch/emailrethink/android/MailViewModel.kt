@@ -39,6 +39,7 @@ sealed interface Screen {
         val error: String? = null,
         val classifications: Map<String, MailClassification> = emptyMap(),
         val demo: Boolean = false,
+        val credentialsInvalid: Boolean = false,
     ) : Screen
     data class Message(
         val inbox: Inbox,
@@ -104,9 +105,9 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
         mutableScreen.update { shown ->
             when {
                 shown is Screen.Inbox && !shown.demo && shown.account.id == accountId ->
-                    shown.copy(entries = entries, classifications = classifications)
+                    shown.copy(entries = entries, classifications = classifications, credentialsInvalid = secrets.credentialsInvalid(accountId))
                 shown is Screen.Message && !shown.inbox.demo && shown.inbox.account.id == accountId ->
-                    shown.copy(inbox = shown.inbox.copy(entries = entries, classifications = classifications))
+                    shown.copy(inbox = shown.inbox.copy(entries = entries, classifications = classifications, credentialsInvalid = secrets.credentialsInvalid(accountId)))
                 else -> shown
             }
         }
@@ -169,16 +170,16 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refresh() {
         val inbox = mutableScreen.value as? Screen.Inbox ?: return
-        if (inbox.refreshing || inbox.demo) return
+        if (inbox.refreshing || inbox.demo || inbox.credentialsInvalid) return
         val current = store ?: return
         mutableScreen.value = inbox.copy(refreshing = true, error = null)
         viewModelScope.launch {
             val account = inbox.account
             val error = try {
-                val password = secrets.password(account.id)
-                    ?: throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED)
                 MailBackend.syncLock.withLock {
-                    val snapshot = transport.fetchInbox(account.toConfig(), password, INBOX_LIMIT)
+                    val snapshot = MailBackend.withLogin(getApplication(), account.id) { password ->
+                        transport.fetchInbox(account.toConfig(), password, INBOX_LIMIT)
+                    }
                     withContext(Dispatchers.IO) { current.applySnapshot(account.id, snapshot) }
                 }
                 null
@@ -203,9 +204,9 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
             }
             mutableScreen.update { shown ->
                 when (shown) {
-                    is Screen.Inbox -> shown.copy(entries = entries, classifications = classifications, refreshing = false, error = error)
+                    is Screen.Inbox -> shown.copy(entries = entries, classifications = classifications, refreshing = false, error = error, credentialsInvalid = secrets.credentialsInvalid(account.id))
                     is Screen.Message -> shown.copy(inbox = shown.inbox.copy(entries = entries,
-                        classifications = classifications, refreshing = false, error = error))
+                        classifications = classifications, refreshing = false, error = error, credentialsInvalid = secrets.credentialsInvalid(account.id)))
                     else -> shown
                 }
             }
@@ -230,9 +231,11 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val account = inbox.account
-                val password = secrets.password(account.id)
-                    ?: throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED)
-                val body = transport.fetchBody(account.toConfig(), password, entry.uidValidity, entry.uid)
+                val body = MailBackend.syncLock.withLock {
+                    MailBackend.withLogin(getApplication(), account.id) { password ->
+                        transport.fetchBody(account.toConfig(), password, entry.uidValidity, entry.uid)
+                    }
+                }
                 withContext(Dispatchers.IO) {
                     current.saveBody(entry.id, body, System.currentTimeMillis() / 1000)
                 }
@@ -250,6 +253,22 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
         messageJob?.cancel()
         messageJob = null
         mutableScreen.value = message.inbox
+    }
+
+    fun reenterPassword(password: String) {
+        val inbox = mutableScreen.value as? Screen.Inbox ?: return
+        if (inbox.demo || inbox.refreshing || password.isEmpty()) return
+        viewModelScope.launch {
+            MailBackend.syncLock.withLock {
+                withContext(Dispatchers.IO) { secrets.savePassword(inbox.account.id, password) }
+            }
+            mutableScreen.value = inbox.copy(credentialsInvalid = false, error = null)
+            val live = LiveMode.state.value
+            if (live.accountId == inbox.account.id && live.phase == LivePhase.NeedsAttention) {
+                LiveMode.enable(getApplication(), inbox.account.id)
+            }
+            refresh()
+        }
     }
 
     fun removeAccount() {
@@ -285,7 +304,8 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
         val current = store ?: return
         // Zuerst der gespeicherte Stand – das funktioniert auch offline.
         val (entries, classifications) = withContext(Dispatchers.IO) { loadInbox(current, account.id) }
-        mutableScreen.value = Screen.Inbox(account, entries, classifications = classifications)
+        mutableScreen.value = Screen.Inbox(account, entries, classifications = classifications,
+            credentialsInvalid = secrets.credentialsInvalid(account.id))
         if (refresh) refresh()
     }
 

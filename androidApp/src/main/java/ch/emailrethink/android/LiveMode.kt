@@ -75,6 +75,7 @@ object LiveMode {
     fun requestStart(context: Context, accountId: String) {
         initialize(context)
         val current = state.value
+        if (SecretStore(context).credentialsInvalid(accountId)) return
         if (current.accountId != accountId || current.phase.terminal || current.phase.active) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

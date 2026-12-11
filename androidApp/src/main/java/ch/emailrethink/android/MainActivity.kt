@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
                             onRefresh = viewModel::refresh,
                             onOpen = viewModel::open,
                             onRemoveAccount = viewModel::removeAccount,
+                            onReenterPassword = viewModel::reenterPassword,
                         )
                         is Screen.Message -> {
                             BackHandler(onBack = viewModel::closeMessage)
@@ -288,17 +289,33 @@ fun InboxScreen(
     onRefresh: () -> Unit,
     onOpen: (InboxEntry) -> Unit,
     onRemoveAccount: () -> Unit,
+    onReenterPassword: (String) -> Unit,
 ) {
     val entries = state.entries.filter { entry ->
         section.includes(state.classifications[entry.id] ?: pendingClassification) &&
             (query.isBlank() || listOf(entry.subject, entry.senderName, entry.senderAddress)
                 .any { it?.contains(query.trim(), ignoreCase = true) == true })
     }
+    var passwordDialog by androidx.compose.runtime.remember { mutableStateOf(false) }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
     var liveSettings by rememberSaveable { mutableStateOf(false) }
     val live by LiveMode.state.collectAsState()
     if (liveSettings && !state.demo) {
         LiveSettingsDialog(state.account.id, onDismiss = { liveSettings = false })
+    }
+    if (passwordDialog) {
+        var password by androidx.compose.runtime.remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { passwordDialog = false },
+            title = { Text("Passwort neu eingeben") },
+            text = { OutlinedTextField(password, { password = it }, visualTransformation = PasswordVisualTransformation(), singleLine = true) },
+            confirmButton = { TextButton(enabled = password.isNotEmpty(), onClick = {
+                onReenterPassword(password)
+                password = ""
+                passwordDialog = false
+            }) { Text("Speichern") } },
+            dismissButton = { TextButton(onClick = { passwordDialog = false }) { Text("Abbrechen") } },
+        )
     }
     if (confirmRemove) {
         androidx.compose.material3.AlertDialog(
@@ -310,6 +327,11 @@ fun InboxScreen(
         )
     }
     Column(Modifier.fillMaxSize()) {
+        if (state.credentialsInvalid) {
+            ErrorText("Zugangsdaten ungültig")
+            TextButton(onClick = { passwordDialog = true }) { Text("Passwort neu eingeben") }
+        }
+
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
