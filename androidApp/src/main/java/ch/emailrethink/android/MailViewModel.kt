@@ -131,6 +131,7 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
                 MailBackend.syncLock.withLock {
                     withContext(Dispatchers.IO) {
                         current.account()?.let { old ->
+                            LiveMode.disable(getApplication(), old.id)
                             current.deleteAccount(old.id)
                             secrets.deletePassword(old.id)
                         }
@@ -263,6 +264,7 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
         mutableScreen.value = Screen.Setup(busy = true)
         viewModelScope.launch {
             try {
+                LiveMode.disable(getApplication(), inbox.account.id)
                 SyncScheduler.cancel(getApplication())
                 MailBackend.syncLock.withLock {
                     withContext(Dispatchers.IO) {

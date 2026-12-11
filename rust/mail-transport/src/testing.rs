@@ -1,7 +1,7 @@
 //! Nur mit Feature `test-ca`: Zugänge für Integrationstests gegen einen lokalen
 //! Testserver mit eigener Test-CA. App-Builds enthalten dieses Modul nicht.
 
-use crate::{imap, ImapAccount, InboxSnapshot, MailBody, MailError};
+use crate::{imap, IdleOutcome, ImapAccount, InboxSnapshot, MailBody, MailError};
 use std::time::Duration;
 
 /// Angemeldete IMAP-Sitzung über TLS.
@@ -58,4 +58,22 @@ pub async fn open_session(
     options: TestOptions,
 ) -> Result<ImapSession, MailError> {
     imap::connect(account, password, &options.into_options()).await
+}
+
+/// Runs the production IDLE implementation with a test CA and a readiness hook.
+pub async fn wait_for_inbox_change_with(
+    account: &ImapAccount,
+    password: &str,
+    max_wait_seconds: u32,
+    options: TestOptions,
+    on_ready: impl FnOnce(),
+) -> Result<IdleOutcome, MailError> {
+    imap::wait_for_inbox_change(
+        account,
+        password,
+        max_wait_seconds,
+        &options.into_options(),
+        on_ready,
+    )
+    .await
 }

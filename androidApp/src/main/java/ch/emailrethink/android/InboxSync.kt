@@ -29,49 +29,42 @@ object InboxSync {
      * before this run. The very first sync of an account reports nothing, so
      * setting up an account never fires a burst of notifications.
      */
-    suspend fun run(context: Context): SyncOutcome {
+    suspend fun run(context: Context, expectedAccountId: String? = null): SyncOutcome {
         val store = MailBackend.store(context)
         val secrets = SecretStore(context.applicationContext)
-        val account = withContext(Dispatchers.IO) { store.account() } ?: return SyncOutcome.NoAccount
-        val password = secrets.password(account.id) ?: return SyncOutcome.NoAccount
-
-        val fresh = try {
+        // Account/password are read under the same lock as setup/removal. A
+        // stale IDLE callback must never sync a different or deleted account.
+        val synced = try {
             MailBackend.syncLock.withLock {
-                val before = withContext(Dispatchers.IO) {
-                    store.inbox(account.id, MailBackend.INBOX_LIMIT).mapTo(HashSet()) { it.id }
+                val account = withContext(Dispatchers.IO) { store.account() } ?: return SyncOutcome.NoAccount
+                if (expectedAccountId != null && account.id != expectedAccountId) return SyncOutcome.NoAccount
+                val password = secrets.password(account.id)
+                    ?: return SyncOutcome.NeedsAttention(MailErrorKind.AUTHENTICATION_FAILED)
+                val (known, before) = withContext(Dispatchers.IO) {
+                    store.hasInboxSnapshot(account.id) to store.inbox(account.id, MailBackend.INBOX_LIMIT).mapTo(HashSet()) { it.id }
                 }
                 val snapshot = MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
-                val after = withContext(Dispatchers.IO) {
+                val fresh = withContext(Dispatchers.IO) {
                     store.applySnapshot(account.id, snapshot)
-                    store.inbox(account.id, MailBackend.INBOX_LIMIT)
+                    if (!known) emptyList()
+                    else store.inbox(account.id, MailBackend.INBOX_LIMIT).filter { it.id !in before && !it.seen }
                 }
-                if (before.isEmpty()) emptyList() else after.filter { it.id !in before && !it.seen }
+                val version = classificationRulesVersion
+                val classified = withContext(Dispatchers.IO) {
+                    fresh.mapNotNull { entry ->
+                        store.getOrClassify(entry.id, version) { header, body ->
+                            classifyMail(header.senderAddress, header.subject, body, header.signals)
+                        }?.let { entry to it }
+                    }
+                }
+                account.id to classified
             }
         } catch (error: MailTransportException) {
-            return if (error.kind in NEEDS_PERSON) SyncOutcome.NeedsAttention(error.kind) else SyncOutcome.Transient(error.kind)
+            return if (requiresAttention(error.kind)) SyncOutcome.NeedsAttention(error.kind) else SyncOutcome.Transient(error.kind)
         }
-        MailBackend.notifyChanged(account.id)
-
-        // Uses the stored classification cache; header signals (List-Unsubscribe,
-        // Auto-Submitted, attachment names) are available without fetching bodies.
-        val version = classificationRulesVersion
-        val classified = withContext(Dispatchers.IO) {
-            fresh.mapNotNull { entry ->
-                store.getOrClassify(entry.id, version) { header, body ->
-                    classifyMail(header.senderAddress, header.subject, body, header.signals)
-                }?.let { entry to it }
-            }
-        }
-        return SyncOutcome.Synced(classified)
+        MailBackend.notifyChanged(synced.first)
+        return SyncOutcome.Synced(synced.second)
     }
 
-    private val NEEDS_PERSON = setOf(
-        MailErrorKind.INVALID_INPUT,
-        MailErrorKind.PLAINTEXT_PORT_REJECTED,
-        MailErrorKind.AUTHENTICATION_FAILED,
-        MailErrorKind.TLS_CERTIFICATE_UNTRUSTED,
-        MailErrorKind.TLS_CERTIFICATE_EXPIRED,
-        MailErrorKind.TLS_HOSTNAME_MISMATCH,
-        MailErrorKind.TLS_FAILED,
-    )
+    internal fun requiresAttention(kind: MailErrorKind) = kind.requiresAttention
 }

@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LiveMode.initialize(this)
         setContent {
             val palette = if (isSystemInDarkTheme()) darkColorScheme(
                 primary = Color(0xFF80D4C5), surface = Color(0xFF172B37),
@@ -92,6 +94,14 @@ class MainActivity : ComponentActivity() {
                 var query by androidx.compose.runtime.remember { mutableStateOf("") }
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val screen by viewModel.screen.collectAsState()
+                    val liveAccount = when (val current = screen) {
+                        is Screen.Inbox -> current.account.id.takeUnless { current.demo }
+                        is Screen.Message -> current.inbox.account.id.takeUnless { current.inbox.demo }
+                        else -> null
+                    }
+                    androidx.compose.runtime.LaunchedEffect(liveAccount) {
+                        liveAccount?.let { LiveMode.requestStart(this@MainActivity, it) }
+                    }
                     NotificationPermissionRequest(enabled = (screen as? Screen.Inbox)?.demo == false)
                     when (val current = screen) {
                         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -129,6 +139,16 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        val accountId = when (val current = viewModel.screen.value) {
+            is Screen.Inbox -> current.account.id.takeUnless { current.demo }
+            is Screen.Message -> current.inbox.account.id.takeUnless { current.inbox.demo }
+            else -> null
+        }
+        accountId?.let { LiveMode.requestStart(this, it) }
+    }
+
 }
 
 @Composable
@@ -209,6 +229,52 @@ fun SetupScreen(state: Screen.Setup, onSubmit: (SetupInput) -> Unit, onDemo: () 
     }
 }
 
+@Composable
+private fun LiveSettingsDialog(accountId: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val live by LiveMode.state.collectAsState()
+    val enabled = live.accountId == accountId
+    var permissionDenied by androidx.compose.runtime.remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionDenied = !granted
+        if (granted) LiveMode.enable(context, accountId)
+    }
+    fun enable() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            permissionDenied = false
+            LiveMode.enable(context, accountId)
+        }
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Live-Modus") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Neue Mails sofort empfangen", modifier = Modifier.weight(1f))
+                    Switch(checked = enabled, onCheckedChange = { checked ->
+                        if (checked) enable() else LiveMode.disable(context, accountId)
+                    })
+                }
+                Text("Hält eine direkte IMAP-Verbindung mit einer ruhigen dauerhaften Benachrichtigung. Der normale Sync bleibt aktiv.")
+                Text(if (enabled) live.phase.label else LivePhase.Off.label,
+                    color = MaterialTheme.colorScheme.primary)
+                if (enabled) live.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (permissionDenied) Text("Bitte Benachrichtigungen in den App-Einstellungen erlauben.", style = MaterialTheme.typography.bodySmall)
+                if (enabled && (live.phase.terminal || live.phase == LivePhase.WaitingForApp)) {
+                    TextButton(onClick = { enable() }) { Text("Erneut versuchen") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Schliessen") } },
+    )
+}
+
 private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert", onPole = true)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -229,6 +295,11 @@ fun InboxScreen(
                 .any { it?.contains(query.trim(), ignoreCase = true) == true })
     }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
+    var liveSettings by rememberSaveable { mutableStateOf(false) }
+    val live by LiveMode.state.collectAsState()
+    if (liveSettings && !state.demo) {
+        LiveSettingsDialog(state.account.id, onDismiss = { liveSettings = false })
+    }
     if (confirmRemove) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmRemove = false },
@@ -246,6 +317,12 @@ fun InboxScreen(
             Column(Modifier.weight(1f)) {
                 Text("email rethink", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 Text(state.account.email, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!state.demo && live.accountId == state.account.id) {
+                    Text(live.phase.label, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (!state.demo) {
+                TextButton(onClick = { liveSettings = true }) { Text("Live") }
             }
             TextButton(
                 onClick = { if (state.demo) onRemoveAccount() else confirmRemove = true },

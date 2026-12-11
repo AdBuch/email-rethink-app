@@ -13,4 +13,12 @@ class TransportContractTest {
         }
         assertEquals(MailErrorKind.PLAINTEXT_PORT_REJECTED, error.kind)
     }
+
+    @Test
+    fun idleUsesSameTlsPolicyAsFetch() = runBlocking {
+        val error = assertFailsWith<MailTransportException> {
+            RustMailTransport().waitForInboxChange(ImapAccountConfig("example.invalid", 143, "test"), "test")
+        }
+        assertEquals(MailErrorKind.PLAINTEXT_PORT_REJECTED, error.kind)
+    }
 }

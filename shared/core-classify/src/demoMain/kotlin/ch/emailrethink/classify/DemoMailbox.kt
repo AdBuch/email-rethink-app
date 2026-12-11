@@ -1,15 +1,16 @@
 package ch.emailrethink.classify
 
 import ch.emailrethink.transport.MailHeader
+import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.MailBody
 
 const val demoAvailable = true
 
 /** Synthetic examples based on the repository's EML fixtures and type mockups. */
 fun demoMailbox(now: Long): List<DemoMessage> {
-    fun mail(uid: Long, sender: String, address: String, subject: String, text: String) =
+    fun mail(uid: Long, sender: String, address: String, subject: String, text: String, signals: HeaderSignals = HeaderSignals()) =
         DemoMessage(
-            MailHeader(uid, sender, address, subject, now - (7 - uid) * 60, null, false),
+            MailHeader(uid, sender, address, subject, now - (7 - uid) * 60, null, false, signals),
             MailBody(text, null),
         )
 
@@ -25,7 +26,7 @@ fun demoMailbox(now: Long): List<DemoMessage> {
         mail(3, "Helsana", "kundendienst@versicherung.example", "Vertragsbestätigung",
             "Laufzeit: 12 Monate.\nKündigungsfrist: 3 Monate."),
         mail(2, "TechNews", "news@technews.example", "TechNews Weekly #87",
-            "Newsletter: Die Highlights der Woche.\nAbmelden jederzeit möglich."),
+            "Newsletter: Die Highlights der Woche.\nAbmelden jederzeit möglich.", HeaderSignals(listUnsubscribe = "<mailto:leave@technews.example>")),
         mail(1, "CI Server", "noreply@ci.example", "Build #421 fehlgeschlagen",
             "Der Build auf main ist fehlgeschlagen. Bitte prüfen."),
     )

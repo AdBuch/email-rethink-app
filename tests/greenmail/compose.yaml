@@ -16,7 +16,7 @@ services:
         -Dgreenmail.hostname=0.0.0.0
         -Dgreenmail.tls.keystore.file=/certs/server.p12
         -Dgreenmail.tls.keystore.password=changeit
-        -Dgreenmail.users=liste:nur-lokaler-test@example.org,leer:nur-lokaler-test@example.org,inhalt:nur-lokaler-test@example.org,wechsel:nur-lokaler-test@example.org,b4:nur-lokaler-test@example.org,poc:nur-lokaler-test@example.org,signale:nur-lokaler-test@example.org
+        -Dgreenmail.users=liste:nur-lokaler-test@example.org,leer:nur-lokaler-test@example.org,inhalt:nur-lokaler-test@example.org,wechsel:nur-lokaler-test@example.org,b4:nur-lokaler-test@example.org,poc:nur-lokaler-test@example.org,signale:nur-lokaler-test@example.org,idlechange:nur-lokaler-test@example.org,idletimeout:nur-lokaler-test@example.org,idlecancel:nur-lokaler-test@example.org
 
   greenmail-abgelaufen:
     image: greenmail/standalone:2.1.3

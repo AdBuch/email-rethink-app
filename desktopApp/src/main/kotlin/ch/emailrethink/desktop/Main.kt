@@ -14,6 +14,15 @@ import javax.swing.border.EmptyBorder
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 private val ink = Color(0x172B37)
 private val muted = Color(0x52646C)
@@ -54,6 +63,10 @@ private class DesktopWindow : JFrame("Email Rethink") {
     private var section = MailboxSection.POLE
     private var busy = false
     private var rebuilding = false
+    private val liveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var liveJob: Job? = null
+    private var liveGeneration = 0L
+    private var pendingLiveRefresh = false
 
     private val status = JLabel()
     private val account = JLabel()
@@ -76,7 +89,16 @@ private class DesktopWindow : JFrame("Email Rethink") {
         contentPane.add(sidebar(), BorderLayout.WEST)
         contentPane.add(workspace(), BorderLayout.CENTER)
         addWindowListener(object : WindowAdapter() {
-            override fun windowClosing(e: WindowEvent) { password = null }
+            override fun windowClosing(e: WindowEvent) {
+                stopLive()
+                liveScope.cancel()
+                password = null
+            }
+            override fun windowClosed(e: WindowEvent) {
+                stopLive()
+                liveScope.cancel()
+                password = null
+            }
         })
         try {
             openDemo()
@@ -179,6 +201,7 @@ private class DesktopWindow : JFrame("Email Rethink") {
 
     private fun openDemo() {
         if (busy) return
+        stopLive()
         config = null
         password = null
         validity = 0L
@@ -248,6 +271,57 @@ private class DesktopWindow : JFrame("Email Rethink") {
             validity = 0
             section = MailboxSection.POLE
             applySnapshot(snapshot)
+            startLive(candidate, pw)
+        }
+    }
+
+    private fun stopLive() {
+        liveGeneration++
+        liveJob?.cancel()
+        liveJob = null
+        pendingLiveRefresh = false
+    }
+
+    /** Network work stays off the EDT. Swing state is touched only via invokeLater. */
+    private fun startLive(target: ImapAccountConfig, secret: String) {
+        stopLive()
+        val generation = liveGeneration
+        liveJob = liveScope.launch {
+            var backoff = 5_000L
+            fun report(text: String, error: Boolean = false) {
+                SwingUtilities.invokeLater {
+                    if (generation == liveGeneration && !busy) setStatus(text, error)
+                }
+            }
+            while (isActive) {
+                try {
+                    report("Live: wartet auf neue Mails · Maildaten nur im Arbeitsspeicher")
+                    when (transport.waitForInboxChange(target, secret)) {
+                        IdleOutcome.Changed, IdleOutcome.TimedOut -> {
+                            SwingUtilities.invokeLater {
+                                if (generation == liveGeneration && config == target) {
+                                    if (busy) pendingLiveRefresh = true else refreshInbox()
+                                }
+                            }
+                            backoff = 5_000L
+                        }
+                        IdleOutcome.Unsupported -> {
+                            report("Server unterstützt kein IMAP IDLE · manuell aktualisieren")
+                            break
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: MailTransportException) {
+                    if (error.kind.requiresAttention) {
+                        report("Live pausiert · ${error.kind.userMessage}", true)
+                        break
+                    }
+                    report("Live: Verbindung unterbrochen · neuer Versuch folgt", true)
+                    delay(backoff)
+                    backoff = (backoff * 2).coerceAtMost(300_000L)
+                }
+            }
         }
     }
 
@@ -407,6 +481,10 @@ private class DesktopWindow : JFrame("Email Rethink") {
                     refresh.isEnabled = true
                     connect.isEnabled = true
                     demo.isEnabled = true
+                    if (pendingLiveRefresh && config != null) {
+                        pendingLiveRefresh = false
+                        refreshInbox()
+                    }
                 }
             }
         }.execute()

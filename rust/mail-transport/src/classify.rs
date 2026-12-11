@@ -105,20 +105,7 @@ fn has_amount(haystack: &str) -> bool {
 // remain visible as ordinary mail without a copyable code.
 fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
     fn candidates(text: &str) -> Vec<(String, Option<usize>)> {
-        let lower = text.to_lowercase();
-        // Ignore the footer and everything that follows it. Work on character
-        // indices so the 40-character window also works for accented text.
-        let cutoff = ["©", "impressum", "postfach", "gmbh", "llc"]
-            .iter()
-            .filter_map(|marker| {
-                word_matches(&lower, marker)
-                    .next()
-                    .map(|(offset, _)| offset)
-            })
-            .min()
-            .map(|offset| lower[..offset].chars().count())
-            .unwrap_or(usize::MAX);
-        let chars: Vec<char> = text.chars().take(cutoff).collect();
+        let chars: Vec<char> = text.chars().collect();
         let mut found = Vec::new();
         let mut start = 0;
         while start < chars.len() {
@@ -160,11 +147,60 @@ fn find_code(subject: Option<&str>, body: Option<&str>) -> Option<String> {
                 .map(|(offset, matched)| context[offset + matched.len()..].chars().count())
                 .filter(|distance| *distance <= 40)
                 .min();
-                found.push((token, distance));
+                found.push((start, token, distance));
             }
             start = end;
         }
+        // A company name may be part of the actual instruction. Only trim
+        // markers after the first contextual candidate or in a separate last
+        // paragraph (a single paragraph is never treated as a footer).
+        let first_contextual = found
+            .iter()
+            .find(|(_, _, distance)| distance.is_some())
+            .map(|(start, _, _)| *start);
+        let mut offset = 0;
+        let mut previous_nonempty = false;
+        let mut after_blank = false;
+        let mut last_paragraph = None;
+        for line in text.split_inclusive('\n') {
+            if line.trim().is_empty() {
+                if previous_nonempty {
+                    after_blank = true;
+                }
+            } else {
+                if after_blank {
+                    last_paragraph = Some(offset);
+                }
+                previous_nonempty = true;
+                after_blank = false;
+            }
+            offset += line.chars().count();
+        }
+        // Lowercase individual characters and retain their source indices;
+        // some Unicode characters expand when lowercased.
+        let mut lower = String::new();
+        let mut positions = Vec::new();
+        for (index, ch) in chars.iter().enumerate() {
+            for lower_ch in ch.to_lowercase() {
+                positions.extend(std::iter::repeat_n(index, lower_ch.len_utf8()));
+                lower.push(lower_ch);
+            }
+        }
+        let cutoff = ["©", "impressum", "postfach", "gmbh", "llc"]
+            .iter()
+            .flat_map(|marker| word_matches(&lower, marker))
+            .map(|(byte, _)| positions[byte])
+            .filter(|marker| {
+                first_contextual.is_some_and(|first| *marker > first)
+                    || last_paragraph.is_some_and(|last| *marker >= last)
+            })
+            .min()
+            .unwrap_or(usize::MAX);
         found
+            .into_iter()
+            .filter(|(start, _, _)| *start < cutoff)
+            .map(|(_, token, distance)| (token, distance))
+            .collect()
     }
 
     let subject_candidates = candidates(subject.unwrap_or_default());
@@ -331,22 +367,19 @@ pub fn classify(input: &MailInput) -> Classification {
     let bulk = input
         .precedence
         .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "bulk" | "list"));
-    if input.has_list_unsubscribe || input.list_id.is_some() || bulk {
+    if input.has_list_unsubscribe || bulk {
         return Classification {
             category: Category::Newsletter,
             on_pole: false,
-            reason: "Newsletter: List-Unsubscribe, List-ID oder Precedence bulk/list vorhanden"
-                .to_owned(),
+            reason: "Newsletter: List-Unsubscribe oder Precedence bulk/list vorhanden".to_owned(),
             extracted_code: None,
         };
     }
-    if contains_any(&hay, &["newsletter"]).is_some()
-        && contains_any(&hay, &["abmelden", "unsubscribe"]).is_some()
-    {
+    if input.list_id.is_some() {
         return Classification {
-            category: Category::Newsletter,
-            on_pole: false,
-            reason: "Newsletter: Newsletter-Inhalt mit Abmeldelink".to_owned(),
+            category: Category::Wichtig,
+            on_pole: true,
+            reason: "Mailingliste".to_owned(),
             extracted_code: None,
         };
     }
@@ -422,7 +455,7 @@ pub fn classify(input: &MailInput) -> Classification {
 /// Increment whenever classification rules or their output change.
 #[uniffi::export]
 pub fn classification_rules_version() -> u32 {
-    1
+    2
 }
 
 /// Stable UniFFI projection of the shared classification rules.
@@ -505,6 +538,32 @@ mod tests {
         );
         assert_eq!(result.category, Category::Wichtig);
         assert_eq!(result.extracted_code, None);
+    }
+
+    #[test]
+    fn firmenname_im_code_satz_ist_keine_fusszeile() {
+        assert_eq!(
+            find_code(Some("Ihr Code bei Muster GmbH lautet 482913"), None),
+            Some("482913".to_owned())
+        );
+        assert_eq!(
+            find_code(None, Some("Ihr Code bei Muster GmbH lautet 482913")),
+            Some("482913".to_owned())
+        );
+        assert_eq!(
+            find_code(
+                None,
+                Some("Ihr Code lautet 482913.\n\nMuster GmbH, Postfach 1180")
+            ),
+            Some("482913".to_owned())
+        );
+        assert_eq!(
+            find_code(
+                None,
+                Some("Ihr Code steht noch aus.\n\nPostfach 1180, 56401 Montabaur")
+            ),
+            None
+        );
     }
 
     #[test]
@@ -619,10 +678,6 @@ mod tests {
                 ..Default::default()
             },
             HeaderSignals {
-                list_id: Some("<list.example.org>".to_owned()),
-                ..Default::default()
-            },
-            HeaderSignals {
                 precedence: Some("bulk".to_owned()),
                 ..Default::default()
             },
@@ -650,6 +705,39 @@ mod tests {
             Category::System
         );
         assert_eq!(auto("no").category, Category::Wichtig);
+    }
+
+    #[test]
+    fn list_id_allein_ist_menschliche_mailingliste() {
+        let list = HeaderSignals {
+            list_id: Some("<eltern.schule.example>".to_owned()),
+            ..Default::default()
+        };
+        let result = classify_message(
+            Some("eltern@example.org".to_owned()),
+            Some("Treffen am Samstag".to_owned()),
+            None,
+            list.clone(),
+        );
+        assert_eq!(result.category, Category::Wichtig);
+        assert!(result.on_pole);
+        assert_eq!(result.reason, "Mailingliste");
+        for signals in [
+            HeaderSignals {
+                list_unsubscribe: Some("<mailto:leave@example.org>".to_owned()),
+                ..list.clone()
+            },
+            HeaderSignals {
+                precedence: Some("list".to_owned()),
+                ..list
+            },
+        ] {
+            let result = classify_message(None, Some("Treffen".to_owned()), None, signals);
+            assert_eq!(
+                (result.category, result.on_pole),
+                (Category::Newsletter, false)
+            );
+        }
     }
 
     #[test]
@@ -685,7 +773,7 @@ mod tests {
             ("Vertragsbestätigung", Category::Vertrag, false),
             ("Buchungsbestätigung Flug", Category::Ticket, true),
             ("Ihr Code: 482913", Category::AuthCode, true),
-            ("Newsletter abmelden", Category::Newsletter, false),
+            ("Newsletter abmelden", Category::Wichtig, true),
             ("Build fehlgeschlagen", Category::System, false),
             ("Sicherheitswarnung: neuer Login", Category::System, true),
         ] {

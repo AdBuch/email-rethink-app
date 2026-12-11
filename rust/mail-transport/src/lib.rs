@@ -120,6 +120,36 @@ pub async fn fetch_inbox(
     imap::fetch_inbox(&account, &password, limit, &imap::Options::production()).await
 }
 
+/// Ergebnis einer einzelnen, zeitlich begrenzten IMAP-IDLE-Sitzung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum IdleOutcome {
+    Changed,
+    TimedOut,
+    Unsupported,
+}
+
+/// Standard-Wartezeit für Mobilfunk/NAT; RFC 2177 empfiehlt weniger als 29 Minuten.
+pub const DEFAULT_IDLE_WAIT_SECONDS: u32 = 9 * 60;
+pub const MAX_IDLE_WAIT_SECONDS: u32 = 25 * 60;
+
+/// Wartet auf eine Änderung der Inbox. Cancellation droppt die Future samt TLS-Socket.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn wait_for_inbox_change(
+    account: ImapAccount,
+    password: String,
+    max_wait_seconds: u32,
+) -> Result<IdleOutcome, MailError> {
+    let password = Zeroizing::new(password);
+    imap::wait_for_inbox_change(
+        &account,
+        &password,
+        max_wait_seconds,
+        &imap::Options::production(),
+        || {},
+    )
+    .await
+}
+
 /// Lädt eine Nachricht vollständig und liefert Text- und HTML-Teil.
 /// `uid_validity` ist der Wert, unter dem die UID gespeichert wurde.
 #[uniffi::export(async_runtime = "tokio")]

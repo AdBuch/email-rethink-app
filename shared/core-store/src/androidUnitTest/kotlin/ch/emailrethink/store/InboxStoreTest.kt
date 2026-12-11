@@ -45,6 +45,14 @@ class InboxStoreTest {
     }
 
     @Test
+    fun leereInboxIstNachErstemSyncBekannt() {
+        val store = newStore()
+        assertEquals(false, store.hasInboxSnapshot(account.id))
+        store.applySnapshot(account.id, snapshot(7))
+        assertEquals(true, store.hasInboxSnapshot(account.id))
+    }
+
+    @Test
     fun momentaufnahmeWirdNeuesteZuerstGeliefert() {
         val store = newStore()
         store.applySnapshot(account.id, snapshot(7, header(1, "eins"), header(2, "zwei"), header(3, "drei")))
@@ -116,6 +124,26 @@ class InboxStoreTest {
         store.applySnapshot(account.id, snapshot(8, header))
         assertNull(classify(2))
         assertEquals(4, calls)
+    }
+
+    @Test
+    fun unbekannteCacheKategorieWirdNeuKlassifiziert() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        MailDatabase.Schema.create(driver)
+        val database = MailDatabase(driver)
+        val store = InboxStore(database, driver)
+        store.saveAccount(account)
+        store.applySnapshot(account.id, snapshot(7, header(1, "Test")))
+        val id = store.inbox(account.id, 50).single().id
+        database.mailQueries.upsertClassification(id, "UNBEKANNT", "alt", null, 0, 2)
+        val expected = MailClassification(MailCategory.IMPORTANT, "Neu", onPole = true)
+        var calls = 0
+        repeat(2) {
+            assertEquals(expected, store.getOrClassify(id, 2) { _, _ -> calls++; expected })
+        }
+        assertEquals(1, calls)
+        assertEquals("IMPORTANT", database.mailQueries.selectClassification(id).executeAsOne().category)
+        store.close()
     }
 
     @Test

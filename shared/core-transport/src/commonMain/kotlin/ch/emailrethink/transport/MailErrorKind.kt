@@ -29,6 +29,13 @@ enum class MailErrorKind(val userMessage: String) {
     MESSAGE_TOO_LARGE("Diese Nachricht ist zu gross, um sie anzuzeigen."),
     UNKNOWN("Unbekannter Fehler beim Abrufen der Mails.");
 
+    /** Errors that require user action; repeated reconnects cannot fix them. */
+    val requiresAttention: Boolean get() = when (this) {
+        INVALID_INPUT, PLAINTEXT_PORT_REJECTED, AUTHENTICATION_FAILED,
+        TLS_CERTIFICATE_UNTRUSTED, TLS_CERTIFICATE_EXPIRED, TLS_HOSTNAME_MISMATCH, TLS_FAILED -> true
+        else -> false
+    }
+
     companion object {
         /**
          * Ordnet den Variantennamen des Rust-Fehlers (z. B. `TlsFailed`, `tlsFailed`,

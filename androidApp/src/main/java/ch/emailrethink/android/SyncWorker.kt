@@ -14,6 +14,8 @@ import kotlinx.coroutines.CancellationException
 /**
  * Periodic inbox sync without a server (Android allows at most every
  * 15 minutes). New Pole-Position mails and codes become local notifications.
+ * This schedule also runs while Live is active. InboxSync serialises both
+ * paths and determines new unread messages from the shared store.
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {

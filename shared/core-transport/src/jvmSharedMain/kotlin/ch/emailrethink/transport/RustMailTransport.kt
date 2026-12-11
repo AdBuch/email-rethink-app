@@ -5,6 +5,8 @@ import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
 import ch.emailrethink.transport.rust.fetchBody as rustFetchBody
 import ch.emailrethink.transport.rust.fetchInbox as rustFetchInbox
+import ch.emailrethink.transport.rust.IdleOutcome as RustIdleOutcome
+import ch.emailrethink.transport.rust.waitForInboxChange as rustWaitForInboxChange
 
 /** JVM-Adapter für Android und Desktop: delegiert an den gemeinsamen Rust-Kern (UniFFI, ADR-006). */
 class RustMailTransport : MailTransport {
@@ -30,6 +32,16 @@ class RustMailTransport : MailTransport {
                     )
                 },
             )
+        }
+
+    override suspend fun waitForInboxChange(account: ImapAccountConfig, secret: String, maxWaitSeconds: Int): IdleOutcome =
+        translatingErrors {
+            if (maxWaitSeconds <= 0) throw MailTransportException(MailErrorKind.INVALID_INPUT)
+            when (rustWaitForInboxChange(account.toRust(), secret, maxWaitSeconds.toUInt())) {
+                RustIdleOutcome.CHANGED -> IdleOutcome.Changed
+                RustIdleOutcome.TIMED_OUT -> IdleOutcome.TimedOut
+                RustIdleOutcome.UNSUPPORTED -> IdleOutcome.Unsupported
+            }
         }
 
     override suspend fun fetchBody(account: ImapAccountConfig, secret: String, uidValidity: Long, uid: Long): MailBody =

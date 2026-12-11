@@ -134,6 +134,10 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
         }
     }
 
+    /** An empty but already synchronised inbox still has a snapshot. */
+    fun hasInboxSnapshot(accountId: String): Boolean =
+        queries.selectFolder(accountId, INBOX).executeAsOneOrNull() != null
+
     /** Posteingang aus der Datenbank (auch offline), neueste zuerst. */
     @Throws(Exception::class)
     fun inbox(accountId: String, limit: Int): List<InboxEntry> =
@@ -179,9 +183,13 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
     ): MailClassification? = database.transactionWithResult {
         val cached = queries.selectClassification(messageId).executeAsOneOrNull()
         if (cached != null && cached.rules_version == rulesVersion) {
-            return@transactionWithResult MailClassification(
-                MailCategory.valueOf(cached.category), cached.reason, cached.extracted_code, cached.on_pole != 0L,
-            )
+            val category = MailCategory.entries.firstOrNull { it.name == cached.category }
+            if (category != null) {
+                return@transactionWithResult MailClassification(
+                    category, cached.reason, cached.extracted_code, cached.on_pole != 0L,
+                )
+            }
+            queries.deleteClassification(messageId)
         }
         val row = queries.selectMessage(messageId).executeAsOneOrNull()
             ?: return@transactionWithResult null
