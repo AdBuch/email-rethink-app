@@ -31,7 +31,10 @@ object MailNotifier {
         relevant.take(MAX_SINGLE).forEach { (entry, classification) ->
             val isCode = classification.category == MailCategory.CODE
             val title = if (isCode) "Code von ${sender(entry)}" else sender(entry)
-            val text = classification.extractedCode?.takeIf { isCode } ?: entry.subject?.takeIf(String::isNotBlank) ?: "(kein Betreff)"
+            // Never put a code into a notification: by default Android shows notification
+            // text on the lock screen, and it reaches wearables and notification listeners.
+            val text = if (isCode) "Tippen, um den Code in der App anzuzeigen"
+            else entry.subject?.takeIf(String::isNotBlank) ?: "(kein Betreff)"
             val public = NotificationCompat.Builder(context, channel(isCode))
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .setContentTitle(if (isCode) "Neuer Code" else "Neue Mail auf der Pole Position")
@@ -41,7 +44,7 @@ object MailNotifier {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setCategory(NotificationCompat.CATEGORY_EMAIL)
-                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setVisibility(if (isCode) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(public)
                 .setContentIntent(openApp(context))
                 .setAutoCancel(true)
@@ -82,14 +85,25 @@ object MailNotifier {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_CODES, "Anmeldecodes", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Bestätigungs- und Anmeldecodes, verschwinden nach 15 Minuten"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
             },
         )
     }
 
     private fun channel(isCode: Boolean) = if (isCode) CHANNEL_CODES else CHANNEL_POLE
 
-    private fun sender(entry: InboxEntry) =
-        entry.senderName?.takeIf(String::isNotBlank) ?: entry.senderAddress ?: "Unbekannt"
+    /**
+     * Display names are chosen freely by the sender ("UBS <x@evil.example>"), so the
+     * real domain is always shown next to them.
+     */
+    private fun sender(entry: InboxEntry): String {
+        val domain = entry.senderAddress?.substringAfterLast('@', "")?.takeIf(String::isNotBlank)
+        val name = entry.senderName?.takeIf(String::isNotBlank)
+        return when {
+            name != null && domain != null -> "$name · $domain"
+            else -> name ?: entry.senderAddress ?: "Unbekannt"
+        }
+    }
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0,
