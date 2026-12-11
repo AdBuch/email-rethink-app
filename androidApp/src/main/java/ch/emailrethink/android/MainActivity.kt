@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
         LiveMode.initialize(this)
         setContent {
             val palette = if (isSystemInDarkTheme()) darkColorScheme(
@@ -94,6 +97,13 @@ class MainActivity : ComponentActivity() {
                 var query by androidx.compose.runtime.remember { mutableStateOf("") }
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val screen by viewModel.screen.collectAsState()
+                    val message = screen as? Screen.Message
+                    val codeVisible = message != null && message.body != null &&
+                        message.inbox.classifications[message.entry.id]?.extractedCode != null
+                    androidx.compose.runtime.SideEffect {
+                        if (codeVisible) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                     val liveAccount = when (val current = screen) {
                         is Screen.Inbox -> current.account.id.takeUnless { current.demo }
                         is Screen.Message -> current.inbox.account.id.takeUnless { current.inbox.demo }
