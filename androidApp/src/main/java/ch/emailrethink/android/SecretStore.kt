@@ -23,14 +23,14 @@ class SecretStore(context: Context) {
         context.applicationContext.getSharedPreferences("geheimnisse", Context.MODE_PRIVATE)
 
     /** Liefert den Datenbankschlüssel; `created` ist wahr, wenn er neu erzeugt wurde. */
-    fun databaseKey(): DatabaseKey {
+    fun databaseKey(): DatabaseKey = synchronized(keyLock) {
         read(DATABASE_KEY)?.let { return DatabaseKey(it, created = false) }
         val random = ByteArray(32).also { SecureRandom().nextBytes(it) }
         // Als Hex-Passphrase, damit Android und iOS denselben Schlüsselweg nutzen.
         val key = random.joinToString("") { "%02x".format(it) }.toByteArray(Charsets.US_ASCII)
         random.fill(0)
         write(DATABASE_KEY, key)
-        return DatabaseKey(key, created = true)
+        DatabaseKey(key, created = true)
     }
 
     fun savePassword(accountId: String, password: String) {
@@ -59,9 +59,10 @@ class SecretStore(context: Context) {
     }
 
     /** Verwirft alle Geheimnisse, z. B. wenn der Keystore-Schlüssel verloren ist. */
-    fun reset() {
+    fun reset() = synchronized(keyLock) {
         preferences.edit().clear().apply()
         runCatching { keyStore().deleteEntry(KEY_ALIAS) }
+        Unit
     }
 
     class DatabaseKey(val bytes: ByteArray, val created: Boolean)
@@ -92,7 +93,7 @@ class SecretStore(context: Context) {
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
-    private fun wrappingKey(): SecretKey {
+    private fun wrappingKey(): SecretKey = synchronized(keyLock) {
         (keyStore().getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
@@ -105,11 +106,12 @@ class SecretStore(context: Context) {
                 .setKeySize(256)
                 .build(),
         )
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     private companion object {
         val authLock = Any()
+        val keyLock = Any()
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "email-rethink-geheimnisse-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
