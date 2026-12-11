@@ -28,7 +28,7 @@ kotlin {
             implementation("androidx.sqlite:sqlite:2.4.0")
         }
         iosMain.dependencies {
-            implementation("app.cash.sqldelight:native-driver:2.0.2")
+            implementation("app.cash.sqldelight:native-driver:2.4.1")
         }
         val androidUnitTest by getting {
             dependencies {
