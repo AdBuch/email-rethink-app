@@ -1,0 +1,15 @@
+# rules_version=3
+# id	sender	subject	body	list-unsubscribe	list-id	precedence	auto-submitted	attachments	category	on-pole	code	sender-auth
+gmail-code	noreply@gmail.example	Ihr Bestätigungscode	Ihr Bestätigungscode lautet 482913.\n\n© 2026 Google LLC						Code	true	482913	Pass
+gmx-code	noreply@gmx.example	GMX Sicherheitscode	Code: 739204\nPostfach 1180, 56401 Montabaur						Code	false	739204	Unknown
+firma-code	konto@example.org	Ihr Code bei Muster GmbH lautet 482913							Code	false	482913	Unknown
+newsletter	news@example.org	Wochenrückblick	Neue Ausgabe	<mailto:leave@example.org>					Newsletter	false	-	Unknown
+rechnung	rechnung@example.org	Rechnung Dezember	Betrag: CHF 59.90					rechnung.pdf	Rechnung	false	-	Unknown
+vertrag	service@example.org	Vertragsbestätigung	Laufzeit: 12 Monate						Vertrag	false	-	Unknown
+ticket	info@example.org	Ihre Buchung	Gute Reise					boarding-pass.pkpass	Ticket	true	-	Unknown
+systemmail	noreply@example.org	Build fehlgeschlagen	Bitte prüfen				auto-generated		Systemmail	false	-	Unknown
+system-sicherheit	noreply@example.org	Sicherheitswarnung: neuer Login					auto-generated		Systemmail	false	-	Unknown
+mailingliste	eltern@example.org	Schulfest am Samstag	Wer bringt Kuchen?		<eltern.schule.example>				Wichtig	true	-	Unknown
+persoenlich	anna@example.org	Weekend planen?	Hast du Lust wandern zu gehen?						Wichtig	true	-	Unknown
+spoofed-code	noreply@gmail.example	Ihr Bestätigungscode	Ihr Bestätigungscode lautet 482913.\n\n© 2026 Google LLC						Code	false	482913	Fail
+verified-security	noreply@example.org	Sicherheitswarnung: neuer Login					auto-generated		Systemmail	true	-	Pass

@@ -1,10 +1,10 @@
 use mail_transport::{
     classify::{classification_rules_version, classify_message},
-    HeaderSignals,
+    HeaderSignals, SenderAuth,
 };
 
 // Update the version and create a new versioned fixture whenever rules change.
-const GOLDEN: &str = include_str!("fixtures/classification-v2.tsv");
+const GOLDEN: &str = include_str!("fixtures/classification-v3.tsv");
 
 #[test]
 fn klassifizierung_golden_korpus() {
@@ -29,7 +29,7 @@ fn klassifizierung_golden_korpus() {
         .filter(|line| !line.starts_with('#') && !line.is_empty())
     {
         let row: Vec<_> = line.split('\t').collect();
-        assert_eq!(row.len(), 12, "Ungültige Fixture: {}", row[0]);
+        assert_eq!(row.len(), 13, "Ungültige Fixture: {}", row[0]);
         let result = classify_message(
             optional(row[1]),
             optional(row[2]),
@@ -44,6 +44,12 @@ fn klassifizierung_golden_korpus() {
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
                     .collect(),
+                sender_auth: match row[12] {
+                    "Pass" => SenderAuth::Pass,
+                    "Fail" => SenderAuth::Fail,
+                    "Unknown" => SenderAuth::Unknown,
+                    _ => panic!("Ungültige Absenderprüfung"),
+                },
             },
         );
         assert_eq!(

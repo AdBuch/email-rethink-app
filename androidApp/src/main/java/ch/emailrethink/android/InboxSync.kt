@@ -16,7 +16,10 @@ import kotlinx.coroutines.withContext
 sealed interface SyncOutcome {
     /** No account set up (or demo only): nothing to do, stop scheduling. */
     data object NoAccount : SyncOutcome
-    data class Synced(val fresh: List<Pair<InboxEntry, MailClassification>>) : SyncOutcome
+    data class Synced(
+        val fresh: List<Pair<InboxEntry, MailClassification>>,
+        val connection: ch.emailrethink.transport.LiveInboxConnection? = null,
+    ) : SyncOutcome
     /** Worth retrying later (network, server, timeout). */
     data class Transient(val kind: MailErrorKind) : SyncOutcome
     /** Needs the person (wrong password, certificate): don't hammer the server. */
@@ -29,21 +32,24 @@ object InboxSync {
      * before this run. The very first sync of an account reports nothing, so
      * setting up an account never fires a burst of notifications.
      */
-    suspend fun run(context: Context, expectedAccountId: String? = null): SyncOutcome {
+    suspend fun run(context: Context, expectedAccountId: String? = null, live: Boolean = false): SyncOutcome {
         val store = MailBackend.store(context)
-        val secrets = SecretStore(context.applicationContext)
         // Account/password are read under the same lock as setup/removal. A
         // stale IDLE callback must never sync a different or deleted account.
+        var connection: ch.emailrethink.transport.LiveInboxConnection? = null
         val synced = try {
             MailBackend.syncLock.withLock {
                 val account = withContext(Dispatchers.IO) { store.account() } ?: return SyncOutcome.NoAccount
                 if (expectedAccountId != null && account.id != expectedAccountId) return SyncOutcome.NoAccount
-                val password = secrets.password(account.id)
-                    ?: return SyncOutcome.NeedsAttention(MailErrorKind.AUTHENTICATION_FAILED)
                 val (known, before) = withContext(Dispatchers.IO) {
                     store.hasInboxSnapshot(account.id) to store.inbox(account.id, MailBackend.INBOX_LIMIT).mapTo(HashSet()) { it.id }
                 }
-                val snapshot = MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                val snapshot = MailBackend.withLogin(context, account.id) { password ->
+                    if (live) {
+                        MailBackend.transport.openLiveInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                            .also { connection = it }.snapshot
+                    } else MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                }
                 val fresh = withContext(Dispatchers.IO) {
                     store.applySnapshot(account.id, snapshot)
                     if (!known) emptyList()
@@ -60,10 +66,14 @@ object InboxSync {
                 account.id to classified
             }
         } catch (error: MailTransportException) {
+            connection?.close()
             return if (requiresAttention(error.kind)) SyncOutcome.NeedsAttention(error.kind) else SyncOutcome.Transient(error.kind)
+        } catch (error: Exception) {
+            connection?.close()
+            throw error
         }
         MailBackend.notifyChanged(synced.first)
-        return SyncOutcome.Synced(synced.second)
+        return SyncOutcome.Synced(synced.second, connection)
     }
 
     internal fun requiresAttention(kind: MailErrorKind) = kind.requiresAttention

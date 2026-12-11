@@ -81,6 +81,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
         LiveMode.initialize(this)
         setContent {
             val palette = if (isSystemInDarkTheme()) darkColorScheme(
@@ -94,6 +97,13 @@ class MainActivity : ComponentActivity() {
                 var query by androidx.compose.runtime.remember { mutableStateOf("") }
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     val screen by viewModel.screen.collectAsState()
+                    val message = screen as? Screen.Message
+                    val codeVisible = message != null && message.body != null &&
+                        message.inbox.classifications[message.entry.id]?.extractedCode != null
+                    androidx.compose.runtime.SideEffect {
+                        if (codeVisible) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                     val liveAccount = when (val current = screen) {
                         is Screen.Inbox -> current.account.id.takeUnless { current.demo }
                         is Screen.Message -> current.inbox.account.id.takeUnless { current.inbox.demo }
@@ -129,6 +139,7 @@ class MainActivity : ComponentActivity() {
                             onRefresh = viewModel::refresh,
                             onOpen = viewModel::open,
                             onRemoveAccount = viewModel::removeAccount,
+                            onReenterPassword = viewModel::reenterPassword,
                         )
                         is Screen.Message -> {
                             BackHandler(onBack = viewModel::closeMessage)
@@ -275,7 +286,7 @@ private fun LiveSettingsDialog(accountId: String, onDismiss: () -> Unit) {
     )
 }
 
-private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert", onPole = true)
+private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert", onPole = false)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -288,17 +299,33 @@ fun InboxScreen(
     onRefresh: () -> Unit,
     onOpen: (InboxEntry) -> Unit,
     onRemoveAccount: () -> Unit,
+    onReenterPassword: (String) -> Unit,
 ) {
     val entries = state.entries.filter { entry ->
         section.includes(state.classifications[entry.id] ?: pendingClassification) &&
             (query.isBlank() || listOf(entry.subject, entry.senderName, entry.senderAddress)
                 .any { it?.contains(query.trim(), ignoreCase = true) == true })
     }
+    var passwordDialog by androidx.compose.runtime.remember { mutableStateOf(false) }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
     var liveSettings by rememberSaveable { mutableStateOf(false) }
     val live by LiveMode.state.collectAsState()
     if (liveSettings && !state.demo) {
         LiveSettingsDialog(state.account.id, onDismiss = { liveSettings = false })
+    }
+    if (passwordDialog) {
+        var password by androidx.compose.runtime.remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { passwordDialog = false },
+            title = { Text("Passwort neu eingeben") },
+            text = { OutlinedTextField(password, { password = it }, visualTransformation = PasswordVisualTransformation(), singleLine = true) },
+            confirmButton = { TextButton(enabled = password.isNotEmpty(), onClick = {
+                onReenterPassword(password)
+                password = ""
+                passwordDialog = false
+            }) { Text("Speichern") } },
+            dismissButton = { TextButton(onClick = { passwordDialog = false }) { Text("Abbrechen") } },
+        )
     }
     if (confirmRemove) {
         androidx.compose.material3.AlertDialog(
@@ -310,6 +337,11 @@ fun InboxScreen(
         )
     }
     Column(Modifier.fillMaxSize()) {
+        if (state.credentialsInvalid) {
+            ErrorText("Zugangsdaten ungültig")
+            TextButton(onClick = { passwordDialog = true }) { Text("Passwort neu eingeben") }
+        }
+
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -438,6 +470,11 @@ fun MessageScreen(state: Screen.Message, onBack: () -> Unit) {
                 maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
             Text(senderLabel(state.entry, withAddress = true), style = MaterialTheme.typography.bodyMedium)
+            when (state.entry.signals.senderAuth) {
+                ch.emailrethink.transport.SenderAuth.Fail -> ErrorText("Absender nicht bestätigt")
+                ch.emailrethink.transport.SenderAuth.Unknown -> Text("Absenderprüfung unbekannt")
+                ch.emailrethink.transport.SenderAuth.Pass -> Unit
+            }
             Text(formatDate(state.entry.receivedAtEpochSeconds), style = MaterialTheme.typography.bodySmall)
             Text(classification.category.hint, color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
@@ -506,6 +543,7 @@ private fun senderLabel(entry: InboxEntry, withAddress: Boolean = false): String
     val address = entry.senderAddress?.takeIf { it.isNotBlank() }
     return when {
         name != null && address != null && withAddress -> "$name <$address>"
+        name != null && address != null -> "$name · ${address.substringAfterLast('@')}"
         name != null -> name
         address != null -> address
         else -> "(unbekannter Absender)"

@@ -84,6 +84,33 @@ Live-Modus: alle ≤ 9 Min. ein Login für den Sync und einer für IDLE. Sync au
 ### 🟡 S12 – Gleichzeitige Erzeugung des Keystore-Schlüssels
 `SecretStore.wrappingKey()` ist nicht synchronisiert. Erzeugen zwei Threads gleichzeitig den Schlüssel, überschreibt der zweite den ersten, und mit dem ersten verschlüsselte Geheimnisse sind verloren. `@Synchronized` bzw. prozessweite Sperre.
 
+## Umsetzungsstatus – Security-Hardening
+
+| Befund | Umsetzung und Verifikation | Status |
+| --- | --- | --- |
+| S1 | SenderAuth, Gmail-Header-Fixtures, Golden v3, Migration und Cache-Invalidierung | Implementiert; GMX bleibt Unknown bis Header vorliegt |
+| S2 | Unwind, Tiefenlimit 32 im eigenen Traversal und im lokal gepatchten imap-proto; proptest, 2000 MIME-Ebenen in GreenMail | Rust-Tests und GreenMail lokal grün |
+| S3 | Persistente Anmeldesperre auf Android, einmalige Meldung, Passwortdialog; Desktop stoppt Live und verwirft das Sitzungspasswort; LoginGuardTest | Implementiert; JVM/Android-CI und Geräteabnahme |
+| S4 | Codefreie Benachrichtigungen, geheimer Kanal und echte Domain | Bereits auf main (1bddbf7) |
+| S5 | Gesamte App ohne Recents-Screenshot (API 33+), FLAG_SECURE bei sichtbarer Code-Karte | Implementiert; Geräteabnahme offen |
+| S6 | Absoluter Bibliothekspfad, JNA-Override und Pfadprüfung, Demo nur mit --demo | Implementiert; Distributions-Smoke-Test in CI |
+| S7 | cargo-deny, Dependabot, Wrapper-Validierung, stillgelegten Workflow entfernt, Image-Digest; verwundbare/zurückgezogene Rust-Pakete aktualisiert | cargo-deny lokal grün; CI-Abnahme |
+| S8 | EXAMINE für IDLE | GreenMail lokal grün |
+| S9 | Fehlende RFC822.SIZE-Angabe als Protocol-Fehler; Grössenprüfung auch nach Abruf | Rust-Test und GreenMail lokal grün |
+| S10 | HTML-Allowlist über ammonia, Autor-CSS entfernt, auch bereits gespeicherte HTML-Inhalte vor Anzeige bereinigt | Rust-Phishing-Test grün |
+| S11 | Ein authentifizierter Snapshot- und IDLE-Socket je Live-Zyklus; GreenMail-Live-Sitzungstest | GreenMail lokal grün; Geräteabnahme offen |
+| S12 | Prozessweite Keystore-Sperre, auch für Datenbankschlüssel und Reset | Implementiert; Android-Geräteabnahme offen |
+
+### Abweichungen und verbleibende Abnahme
+
+- S1: Unknown sperrt sensible Hervorhebungen genauso wie Fail (Auftrag für diesen Branch). Ein nicht passender oberster Authentication-Results-Header wird niemals durch einen tieferen ersetzt. GMX-authserv-id bleibt bewusst unkonfiguriert.
+- S2: imap-proto 0.17.0 parst rekursiv vor dem Anwendungscode. Deshalb lokale, lizenzierte Version mit enger Tiefenbegrenzung und separatem BODYSTRUCTURE-Abruf. Bei Parserfehlern können Anhangsnamen fehlen; der Header-Abruf bleibt getrennt.
+- S6: Demo-Code bleibt für den expliziten Startparameter verfügbar.
+- S7: Gradle-Dependency-Verification (Prüfsummen aller Artefakte) und ein separater Gradle-Vulnerability-Scan bleiben zusätzlich zum beauftragten Wrapper- und Rust-Check offen.
+- S9: Fehlende Grösse führt zum Protocol-Fehler. Auf die partielle Anfrage wird verzichtet, da GreenMail 2.1.3 diese für den bestehenden Multipart-Test nicht zuverlässig beantwortet. Die deklarierte und die tatsächlich geladene Grösse werden begrenzt.
+- S10: Alle vom Absender gesetzten CSS-Stile werden entfernt, um auch verschleierte Fixed-Position-Overlays zu verhindern. Links bleiben deaktiviert.
+- Echte Konten erst nach Abnahme der Pflichtbefunde S1–S3. In diesem Branch wurden ausschliesslich synthetische Testdaten verwendet.
+
 ## Reihenfolge
 
 S1–S3 vor dem ersten Test mit echten Konten, S4 erledigt, S5–S7 vor einer Weitergabe an andere Personen, S8–S12 im selben Zug, wenn es passt.

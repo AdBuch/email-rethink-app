@@ -5,12 +5,15 @@ import kotlin.coroutines.cancellation.CancellationException
 /** Verbindungsdaten eines IMAP-Kontos. Das Passwort gehört bewusst nicht dazu. */
 data class ImapAccountConfig(val host: String, val port: Int, val username: String)
 
+enum class SenderAuth { Pass, Fail, Unknown }
+
 data class HeaderSignals(
     val listUnsubscribe: String? = null,
     val listId: String? = null,
     val precedence: String? = null,
     val autoSubmitted: String? = null,
     val attachmentNames: List<String> = emptyList(),
+    val senderAuth: SenderAuth = SenderAuth.Unknown,
 )
 
 data class MailHeader(
@@ -46,7 +49,15 @@ class MailTransportException(val kind: MailErrorKind) : Exception(kind.name)
  * auf Android über [ch.emailrethink.transport] `RustMailTransport`, auf iOS über
  * die Swift-Bindings desselben Kerns.
  */
+interface LiveInboxConnection {
+    val snapshot: InboxSnapshot
+    suspend fun waitForChange(maxWaitSeconds: Int = DEFAULT_IDLE_WAIT_SECONDS): IdleOutcome
+    fun close()
+}
+
 interface MailTransport {
+    suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): LiveInboxConnection
+
     @Throws(MailTransportException::class, CancellationException::class)
     suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): InboxSnapshot
 

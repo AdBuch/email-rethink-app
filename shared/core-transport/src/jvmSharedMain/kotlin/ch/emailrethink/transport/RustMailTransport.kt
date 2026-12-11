@@ -13,10 +13,33 @@ class RustMailTransport : MailTransport {
     override suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int): InboxSnapshot =
         translatingErrors {
             val snapshot = rustFetchInbox(account.toRust(), secret, limit.toUInt())
-            InboxSnapshot(
-                uidValidity = snapshot.uidValidity.toLong(),
-                folders = snapshot.folders,
-                headers = snapshot.headers.map {
+            snapshot.toKotlin()
+        }
+
+    override suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int): LiveInboxConnection =
+        translatingErrors {
+            val native = ch.emailrethink.transport.rust.openLiveInbox(account.toRust(), secret, limit.toUInt())
+            try {
+                val loaded = native.snapshot().toKotlin()
+                object : LiveInboxConnection {
+                    override val snapshot = loaded
+                    override suspend fun waitForChange(maxWaitSeconds: Int): IdleOutcome = translatingErrors {
+                        if (maxWaitSeconds <= 0) throw MailTransportException(MailErrorKind.INVALID_INPUT)
+                        native.waitForChange(maxWaitSeconds.toUInt()).toKotlin()
+                    }
+                    override fun close() = native.destroy()
+                }
+            } catch (error: Exception) {
+                native.destroy()
+                throw error
+            }
+        }
+
+    private fun ch.emailrethink.transport.rust.InboxSnapshot.toKotlin(): InboxSnapshot =
+        InboxSnapshot(
+                uidValidity = uidValidity.toLong(),
+                folders = folders,
+                headers = headers.map {
                     MailHeader(
                         uid = it.uid.toLong(),
                         senderName = it.senderName,
@@ -28,11 +51,17 @@ class RustMailTransport : MailTransport {
                         signals = HeaderSignals(
                             it.signals.listUnsubscribe, it.signals.listId, it.signals.precedence,
                             it.signals.autoSubmitted, it.signals.attachmentNames,
+                            SenderAuth.entries.first { auth -> auth.name.equals(it.signals.senderAuth.name, ignoreCase = true) },
                         ),
                     )
                 },
             )
-        }
+
+    private fun RustIdleOutcome.toKotlin() = when (this) {
+        RustIdleOutcome.CHANGED -> IdleOutcome.Changed
+        RustIdleOutcome.TIMED_OUT -> IdleOutcome.TimedOut
+        RustIdleOutcome.UNSUPPORTED -> IdleOutcome.Unsupported
+    }
 
     override suspend fun waitForInboxChange(account: ImapAccountConfig, secret: String, maxWaitSeconds: Int): IdleOutcome =
         translatingErrors {
@@ -58,6 +87,8 @@ class RustMailTransport : MailTransport {
     private inline fun <T> translatingErrors(block: () -> T): T =
         try {
             block()
+        } catch (_: ch.emailrethink.transport.rust.InternalException) {
+            throw MailTransportException(MailErrorKind.MESSAGE_UNREADABLE)
         } catch (error: MailException) {
             throw MailTransportException(MailErrorKind.fromRustName(error::class.simpleName))
         }

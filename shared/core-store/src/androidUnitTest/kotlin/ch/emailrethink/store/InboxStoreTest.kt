@@ -127,6 +127,25 @@ class InboxStoreTest {
     }
 
     @Test
+    fun geaenderteAbsenderpruefungVerwirftKlassifikationscache() {
+        val store = newStore()
+        val header = header(1, "Ihr Code")
+        store.applySnapshot(account.id, snapshot(7, header))
+        val id = store.inbox(account.id, 50).single().id
+        fun classify() = store.getOrClassify(id, 3) { entry, _ ->
+            MailClassification(MailCategory.CODE, entry.signals.senderAuth.name,
+                onPole = entry.signals.senderAuth == ch.emailrethink.transport.SenderAuth.Pass)
+        }
+        assertEquals(false, classify()?.onPole)
+        store.applySnapshot(account.id, snapshot(7, header.copy(signals = HeaderSignals(senderAuth = ch.emailrethink.transport.SenderAuth.Pass))))
+        assertEquals(true, classify()?.onPole)
+        store.applySnapshot(account.id, snapshot(7, header.copy(signals = HeaderSignals(senderAuth = ch.emailrethink.transport.SenderAuth.Fail))))
+        assertEquals(false, classify()?.onPole)
+        assertEquals("Fail", classify()?.reason)
+        store.close()
+    }
+
+    @Test
     fun unbekannteCacheKategorieWirdNeuKlassifiziert() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         MailDatabase.Schema.create(driver)
@@ -154,7 +173,7 @@ class InboxStoreTest {
         driver.execute(null, "INSERT INTO message (id) VALUES ('alt')", 0)
         MailDatabase.Schema.migrate(driver, 1L, MailDatabase.Schema.version)
         val database = MailDatabase(driver)
-        assertEquals(3L, MailDatabase.Schema.version)
+        assertEquals(4L, MailDatabase.Schema.version)
         val original = driver.executeQuery(null, "SELECT id, attachment_names FROM message", { cursor ->
             check(cursor.next().value)
             QueryResult.Value(cursor.getString(0) to cursor.getString(1))

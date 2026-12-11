@@ -23,30 +23,46 @@ class SecretStore(context: Context) {
         context.applicationContext.getSharedPreferences("geheimnisse", Context.MODE_PRIVATE)
 
     /** Liefert den Datenbankschlüssel; `created` ist wahr, wenn er neu erzeugt wurde. */
-    fun databaseKey(): DatabaseKey {
+    fun databaseKey(): DatabaseKey = synchronized(keyLock) {
         read(DATABASE_KEY)?.let { return DatabaseKey(it, created = false) }
         val random = ByteArray(32).also { SecureRandom().nextBytes(it) }
         // Als Hex-Passphrase, damit Android und iOS denselben Schlüsselweg nutzen.
         val key = random.joinToString("") { "%02x".format(it) }.toByteArray(Charsets.US_ASCII)
         random.fill(0)
         write(DATABASE_KEY, key)
-        return DatabaseKey(key, created = true)
+        DatabaseKey(key, created = true)
     }
 
-    fun savePassword(accountId: String, password: String) =
+    fun savePassword(accountId: String, password: String) {
         write(passwordName(accountId), password.toByteArray(Charsets.UTF_8))
+        check(preferences.edit().remove(invalidName(accountId)).commit())
+    }
+
+    fun credentialsInvalid(accountId: String): Boolean = preferences.getBoolean(invalidName(accountId), false)
+
+    /** Prozessweite Sperre: nur der erste Fehler löst eine Benachrichtigung aus. */
+    fun markCredentialsInvalid(accountId: String): Boolean = synchronized(authLock) {
+        if (credentialsInvalid(accountId)) false
+        else {
+            check(preferences.edit().putBoolean(invalidName(accountId), true).commit())
+            true
+        }
+    }
+
+    private fun invalidName(accountId: String) = "ungueltig:$accountId"
 
     fun password(accountId: String): String? =
         read(passwordName(accountId))?.toString(Charsets.UTF_8)
 
     fun deletePassword(accountId: String) {
-        preferences.edit().remove(passwordName(accountId)).apply()
+        preferences.edit().remove(passwordName(accountId)).remove(invalidName(accountId)).apply()
     }
 
     /** Verwirft alle Geheimnisse, z. B. wenn der Keystore-Schlüssel verloren ist. */
-    fun reset() {
+    fun reset() = synchronized(keyLock) {
         preferences.edit().clear().apply()
         runCatching { keyStore().deleteEntry(KEY_ALIAS) }
+        Unit
     }
 
     class DatabaseKey(val bytes: ByteArray, val created: Boolean)
@@ -77,7 +93,7 @@ class SecretStore(context: Context) {
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
-    private fun wrappingKey(): SecretKey {
+    private fun wrappingKey(): SecretKey = synchronized(keyLock) {
         (keyStore().getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
@@ -90,10 +106,12 @@ class SecretStore(context: Context) {
                 .setKeySize(256)
                 .build(),
         )
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     private companion object {
+        val authLock = Any()
+        val keyLock = Any()
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "email-rethink-geheimnisse-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

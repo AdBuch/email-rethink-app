@@ -17,7 +17,7 @@ use tokio_rustls::{client::TlsStream, rustls::pki_types::ServerName};
 
 pub(crate) type ImapSession = Session<TlsStream<TcpStream>>;
 
-const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)] BODYSTRUCTURE)";
+const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS)])";
 
 /// Interne Stellschrauben. Die Apps verwenden immer [`Options::production`].
 #[derive(Debug, Clone)]
@@ -63,7 +63,7 @@ pub(crate) fn validate(account: &ImapAccount, password: &str) -> Result<(), Mail
     Ok(())
 }
 
-async fn with_timeout<T>(
+pub(crate) async fn with_timeout<T>(
     limit: Duration,
     work: impl Future<Output = Result<T, MailError>>,
 ) -> Result<T, MailError> {
@@ -123,7 +123,7 @@ pub(crate) async fn fetch_inbox(
     }
     with_timeout(options.timeout, async {
         let mut session = connect(account, password, options).await?;
-        let result = read_snapshot(&mut session, &options.mailbox, limit).await;
+        let result = read_snapshot(&mut session, &options.mailbox, limit, &account.host).await;
         // Ein fehlgeschlagenes LOGOUT darf bereits geladene Daten nicht verwerfen.
         let _ = session.logout().await;
         result
@@ -144,7 +144,21 @@ pub(crate) async fn wait_for_inbox_change(
         return Err(MailError::InvalidInput);
     }
 
-    let mut session = with_timeout(options.timeout, connect(account, password, options)).await?;
+    let session = with_timeout(options.timeout, connect(account, password, options)).await?;
+    idle_on_session(session, options, max_wait_seconds, false, on_ready).await
+}
+
+/// IDLE reuses the authenticated session and selected mailbox of a snapshot.
+pub(crate) async fn idle_on_session(
+    mut session: ImapSession,
+    options: &Options,
+    max_wait_seconds: u32,
+    selected: bool,
+    on_ready: impl FnOnce(),
+) -> Result<IdleOutcome, MailError> {
+    if max_wait_seconds == 0 {
+        return Err(MailError::InvalidInput);
+    }
     let supports_idle = with_timeout(options.timeout, async {
         let capabilities = session.capabilities().await.map_err(map_imap)?;
         Ok(capabilities.iter().any(|capability| {
@@ -159,18 +173,20 @@ pub(crate) async fn wait_for_inbox_change(
         return Ok(IdleOutcome::Unsupported);
     }
 
-    // SELECT is read-only in practice here: IDLE issues no STORE/EXPUNGE commands.
-    with_timeout(options.timeout, async {
-        session
-            .select(&options.mailbox)
-            .await
-            .map_err(map_imap)
-            .map(|_| ())
-    })
-    .await?;
     let unsolicited = session.unsolicited_responses.clone();
-    // SELECT describes the initial state; only subsequent updates are changes.
-    while unsolicited.try_recv().is_ok() {}
+    if !selected {
+        // EXAMINE opens the inbox read-only even when waiting for changes.
+        with_timeout(options.timeout, async {
+            session
+                .examine(&options.mailbox)
+                .await
+                .map_err(map_imap)
+                .map(|_| ())
+        })
+        .await?;
+        while unsolicited.try_recv().is_ok() {}
+    }
+    // On a reused session, retain changes received during/after the snapshot.
     let mut idle = session.idle();
     with_timeout(options.timeout, async {
         idle.init().await.map_err(map_imap)
@@ -251,10 +267,11 @@ pub(crate) async fn fetch_body(
     .await
 }
 
-async fn read_snapshot(
+pub(crate) async fn read_snapshot(
     session: &mut ImapSession,
     mailbox_name: &str,
     limit: u32,
+    host: &str,
 ) -> Result<InboxSnapshot, MailError> {
     let folders = {
         let names = session.list(Some(""), Some("*")).await.map_err(map_imap)?;
@@ -267,6 +284,7 @@ async fn read_snapshot(
 
     let mailbox = session.examine(mailbox_name).await.map_err(map_imap)?;
     let uid_validity = mailbox.uid_validity.ok_or(MailError::Protocol)?;
+    while session.unsolicited_responses.try_recv().is_ok() {}
 
     let mut headers = Vec::new();
     if mailbox.exists > 0 {
@@ -278,7 +296,41 @@ async fn read_snapshot(
                     .map_err(map_imap)?;
                 stream.try_collect::<Vec<_>>().await.map_err(map_imap)?
             };
-            headers = fetched.iter().filter_map(header_from_fetch).collect();
+            headers = fetched
+                .iter()
+                .filter_map(|fetch| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        header_from_fetch(fetch, host)
+                    }))
+                    .ok()
+                    .flatten()
+                })
+                .collect();
+            // A malformed BODYSTRUCTURE must not discard the successfully fetched headers.
+            if let Ok(stream) = session
+                .uid_fetch(format!("{lowest}:{highest}"), "(UID BODYSTRUCTURE)")
+                .await
+            {
+                if let Ok(structures) = stream.try_collect::<Vec<_>>().await {
+                    for header in &mut headers {
+                        if let Some(structure) = structures
+                            .iter()
+                            .find(|fetch| fetch.uid == Some(header.uid))
+                            .and_then(Fetch::bodystructure)
+                        {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                collect_attachment_names(
+                                    structure,
+                                    &mut header.signals.attachment_names,
+                                    0,
+                                );
+                            }));
+                            header.signals.attachment_names.sort_unstable();
+                            header.signals.attachment_names.dedup();
+                        }
+                    }
+                }
+            }
             headers.sort_by_key(|a| std::cmp::Reverse(a.uid));
             headers.truncate(limit as usize);
         }
@@ -318,7 +370,7 @@ async fn newest_uid_range(
     })
 }
 
-fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
+fn header_from_fetch(fetch: &Fetch, host: &str) -> Option<MailHeader> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
     let author = envelope
@@ -332,6 +384,7 @@ fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
             None => mailbox.into_owned(),
         })
     });
+    let signals = header_signals(fetch, host, sender_address.as_deref());
     Some(MailHeader {
         uid,
         sender_name: author
@@ -350,11 +403,11 @@ fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
             .and_then(|envelope| envelope.message_id.as_deref())
             .map(|id| String::from_utf8_lossy(id).into_owned()),
         seen: fetch.flags().any(|flag| matches!(flag, Flag::Seen)),
-        signals: header_signals(fetch),
+        signals,
     })
 }
 
-fn header_signals(fetch: &Fetch) -> HeaderSignals {
+fn header_signals(fetch: &Fetch, host: &str, sender: Option<&str>) -> HeaderSignals {
     let message = fetch
         .header()
         .and_then(|raw| mail_parser::MessageParser::default().parse(raw));
@@ -370,7 +423,7 @@ fn header_signals(fetch: &Fetch) -> HeaderSignals {
     };
     let mut attachment_names = Vec::new();
     if let Some(structure) = fetch.bodystructure() {
-        collect_attachment_names(structure, &mut attachment_names);
+        collect_attachment_names(structure, &mut attachment_names, 0);
     }
     attachment_names.sort_unstable();
     attachment_names.dedup();
@@ -380,10 +433,14 @@ fn header_signals(fetch: &Fetch) -> HeaderSignals {
         precedence: field("precedence"),
         auto_submitted: field("auto-submitted"),
         attachment_names,
+        sender_auth: crate::sender_auth::evaluate(host, fetch.header().unwrap_or_default(), sender),
     }
 }
 
-fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<String>) {
+fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<String>, depth: usize) {
+    if depth >= 32 {
+        return;
+    }
     let common = match structure {
         BodyStructure::Basic { common, .. }
         | BodyStructure::Text { common, .. }
@@ -414,7 +471,7 @@ fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<Strin
     }
     if let BodyStructure::Multipart { bodies, .. } = structure {
         for body in bodies {
-            collect_attachment_names(body, names);
+            collect_attachment_names(body, names, depth + 1);
         }
     }
 }
@@ -435,19 +492,27 @@ async fn read_body(
         .iter()
         .find(|fetch| fetch.uid == Some(uid))
         .ok_or(MailError::MessageNotFound)?
-        .size
-        .unwrap_or(0);
-    if size > MAX_BODY_BYTES {
-        return Err(MailError::MessageTooLarge);
-    }
-
-    let messages = collect_uid_fetch(session, uid, "(UID BODY.PEEK[])").await?;
+        .size;
+    validated_body_size(size)?;
+    let query = "(UID BODY.PEEK[])";
+    let messages = collect_uid_fetch(session, uid, query).await?;
     let message = messages
         .iter()
         .find(|fetch| fetch.uid == Some(uid))
         .ok_or(MailError::MessageNotFound)?;
     let raw = message.body().ok_or(MailError::Protocol)?;
+    if raw.len() > MAX_BODY_BYTES as usize {
+        return Err(MailError::MessageTooLarge);
+    }
     Ok(mime::extract_body(raw))
+}
+
+fn validated_body_size(size: Option<u32>) -> Result<u32, MailError> {
+    let size = size.ok_or(MailError::Protocol)?;
+    if size > MAX_BODY_BYTES {
+        return Err(MailError::MessageTooLarge);
+    }
+    Ok(size)
 }
 
 async fn collect_uid_fetch(
@@ -472,6 +537,28 @@ mod tests {
             port,
             username: username.to_owned(),
         }
+    }
+
+    #[test]
+    fn missing_rfc822_size_is_a_protocol_error() {
+        assert_eq!(validated_body_size(None), Err(MailError::Protocol));
+        assert_eq!(
+            validated_body_size(Some(MAX_BODY_BYTES + 1)),
+            Err(MailError::MessageTooLarge)
+        );
+        assert_eq!(validated_body_size(Some(42)), Ok(42));
+    }
+
+    #[test]
+    fn deeply_nested_bodystructure_is_rejected_by_parser() {
+        let leaf = r#"("TEXT" "PLAIN" NIL NIL NIL "7BIT" 4 1)"#;
+        let raw = format!(
+            "* 1 FETCH (UID 1 BODYSTRUCTURE {}{}{})\r\n",
+            "(".repeat(2000),
+            leaf,
+            " \"MIXED\")".repeat(2000)
+        );
+        assert!(Response::parse(raw.as_bytes()).is_err());
     }
 
     #[test]

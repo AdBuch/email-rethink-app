@@ -42,7 +42,22 @@ pub(crate) fn extract_body(raw: &[u8]) -> MailBody {
     } else {
         None
     };
-    MailBody { text, html }
+    MailBody {
+        text,
+        html: html.map(sanitize_html),
+    }
+}
+
+/// Strip active elements and all author CSS, including fixed-position overlays.
+#[uniffi::export]
+pub fn sanitize_html(html: String) -> String {
+    ammonia::Builder::default()
+        .rm_tags(&[
+            "form", "input", "button", "meta", "base", "iframe", "object", "embed", "svg", "style",
+        ])
+        .rm_generic_attributes(&["style"])
+        .clean(&html)
+        .to_string()
 }
 
 fn declares_html_part(raw: &[u8]) -> bool {
@@ -112,6 +127,29 @@ mod tests {
     }
 
     #[test]
+    fn phishing_form_and_overlay_are_removed() {
+        let raw = r#"<meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example"><form action="https://evil.example"><input name="password"><button>Bestätigen</button></form><style>p {position:fixed}</style><p style="position:fixed">Hallo</p><iframe src="https://evil.example"></iframe><object></object><embed><svg><script>alert(1)</script></svg>"#;
+        let clean = sanitize_html(raw.to_owned());
+        for forbidden in [
+            "<form",
+            "<input",
+            "<button",
+            "<meta",
+            "<base",
+            "<iframe",
+            "<object",
+            "<embed",
+            "<svg",
+            "<script",
+            "position:fixed",
+            "style=",
+        ] {
+            assert!(!clean.contains(forbidden), "{forbidden}: {clean}");
+        }
+        assert!(clean.contains("Hallo"));
+    }
+
+    #[test]
     fn html_only_message_gets_a_text_fallback() {
         let raw = b"From: a@example.org\r\nSubject: Test\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Nur HTML</p>\r\n";
         let body = extract_body(raw);
@@ -125,5 +163,19 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("<p>Nur HTML</p>"));
+    }
+}
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        #[test]
+        fn mime_handles_arbitrary_bytes(raw in proptest::collection::vec(any::<u8>(), 0..4096)) {
+            let _ = decode_header_text(&raw);
+            let _ = extract_body(&raw);
+        }
     }
 }

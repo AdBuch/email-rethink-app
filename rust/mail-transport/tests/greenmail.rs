@@ -582,3 +582,71 @@ async fn idle_abbruch_schliesst_tls_socket() {
         .expect("Socket wurde geschlossen")
         .expect("Proxy-Task"));
 }
+
+#[tokio::test]
+async fn tief_verschachtelte_multipart_nachricht_beendet_prozess_nicht() {
+    let user = "deepmime";
+    let mut raw = String::from(
+        "From: a@example.org\r\nTo: test@example.org\r\nSubject: Tief\r\nMIME-Version: 1.0\r\n",
+    );
+    for n in 0..2000 {
+        raw.push_str(&format!(
+            "Content-Type: multipart/mixed; boundary=b{n}\r\n\r\n--b{n}\r\n"
+        ));
+    }
+    raw.push_str("Content-Type: text/plain\r\n\r\nHallo\r\n");
+    for n in (0..2000).rev() {
+        raw.push_str(&format!("--b{n}--\r\n"));
+    }
+    append(user, "INBOX", &raw).await;
+    let _result = fetch_inbox_with(
+        &account("localhost", imaps_port(), user),
+        TEST_PASSWORD,
+        50,
+        trusted("INBOX"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn live_snapshot_und_idle_nutzen_dieselbe_sitzung() {
+    let user = "livesession";
+    append(
+        user,
+        "INBOX",
+        &plain_message("Vorher", "a@example.org", "eins"),
+    )
+    .await;
+    let session = mail_transport::testing::open_live_inbox_with(
+        &account("localhost", imaps_port(), user),
+        TEST_PASSWORD,
+        50,
+        trusted("INBOX"),
+    )
+    .await
+    .expect("Live öffnen");
+    assert_eq!(session.snapshot().headers.len(), 1);
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let wait = session.clone();
+    let task = tokio::spawn(async move {
+        mail_transport::testing::wait_live_with(&wait, 10, || {
+            let _ = ready_tx.send(());
+        })
+        .await
+    });
+    timeout(Duration::from_secs(10), ready_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    append(
+        user,
+        "INBOX",
+        &plain_message("Neu", "b@example.org", "zwei"),
+    )
+    .await;
+    assert_eq!(task.await.unwrap().unwrap(), IdleOutcome::Changed);
+    assert_eq!(
+        session.wait_for_change(1).await,
+        Err(MailError::InvalidInput)
+    );
+}

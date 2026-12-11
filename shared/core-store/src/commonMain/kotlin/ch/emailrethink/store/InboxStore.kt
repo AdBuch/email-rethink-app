@@ -5,6 +5,7 @@ import app.cash.sqldelight.db.SqlDriver
 import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
 import ch.emailrethink.transport.HeaderSignals
+import ch.emailrethink.transport.SenderAuth
 import ch.emailrethink.transport.MailBody
 import ch.emailrethink.classify.MailCategory
 import ch.emailrethink.classify.MailClassification
@@ -108,7 +109,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                         previous.sender_address != header.senderAddress || previous.subject != header.subject ||
                         previous.list_unsubscribe != signals.listUnsubscribe || previous.list_id != signals.listId ||
                         previous.precedence != signals.precedence || previous.auto_submitted != signals.autoSubmitted ||
-                        previous.attachment_names != names
+                        previous.attachment_names != names || previous.sender_auth != signals.senderAuth.name
                     )) {
                     queries.deleteClassification(id)
                 }
@@ -129,6 +130,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                     precedence = header.signals.precedence,
                     auto_submitted = header.signals.autoSubmitted,
                     attachment_names = names,
+                    sender_auth = signals.senderAuth.name,
                 )
             }
         }
@@ -152,7 +154,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                 receivedAtEpochSeconds = it.received_at ?: 0L,
                 seen = it.is_read != 0L,
                 signals = HeaderSignals(it.list_unsubscribe, it.list_id, it.precedence,
-                    it.auto_submitted, decodeAttachmentNames(it.attachment_names)),
+                    it.auto_submitted, decodeAttachmentNames(it.attachment_names), senderAuth(it.sender_auth)),
             )
         }
 
@@ -197,7 +199,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
             row.id, row.remote_uid, row.uid_validity ?: 0L, row.sender, row.sender_address, row.subject,
             row.received_at ?: 0L, row.is_read != 0L,
             HeaderSignals(row.list_unsubscribe, row.list_id, row.precedence, row.auto_submitted,
-                decodeAttachmentNames(row.attachment_names)),
+                decodeAttachmentNames(row.attachment_names), senderAuth(row.sender_auth)),
         )
         val result = classifier(entry, body(messageId))
         queries.upsertClassification(
@@ -247,6 +249,8 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
         }
     }
 }
+
+private fun senderAuth(value: String): SenderAuth = SenderAuth.entries.firstOrNull { it.name == value } ?: SenderAuth.Unknown
 
 // Length prefixes preserve all filename characters, including delimiters and Unicode.
 private fun encodeAttachmentNames(names: List<String>): String =
