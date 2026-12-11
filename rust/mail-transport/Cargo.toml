@@ -33,6 +33,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 webpki-roots = "1"
 futures-util = "0.3"
 mail-parser = "1.0.1"
+ammonia = "4"
 thiserror = "2"
 zeroize = "1"
 

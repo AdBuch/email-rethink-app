@@ -21,6 +21,14 @@ import java.io.ByteArrayInputStream
 @SuppressLint("SetJavaScriptEnabled") // wird ausdrücklich auf false gesetzt
 @Composable
 fun SafeHtmlView(html: String, modifier: Modifier = Modifier) {
+    // Cached message bodies from earlier releases must pass the same allowlist.
+    val safe = androidx.compose.runtime.remember(html) {
+        try {
+            ch.emailrethink.transport.rust.sanitizeHtml(html)
+        } catch (_: ch.emailrethink.transport.rust.InternalException) {
+            "Nachricht nicht lesbar"
+        }
+    }
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -49,7 +57,7 @@ fun SafeHtmlView(html: String, modifier: Modifier = Modifier) {
             }
         },
         update = { webView ->
-            val document = SafeHtml.wrap(html)
+            val document = SafeHtml.wrap(safe)
             if (webView.tag != document) {
                 webView.tag = document
                 webView.loadDataWithBaseURL(null, document, "text/html", "utf-8", null)

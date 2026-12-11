@@ -79,8 +79,7 @@ pub struct InboxSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailBody {
     pub text: Option<String>,
-    /// Unverändertes HTML des Absenders. Darf nur ohne JavaScript und ohne
-    /// externe Inhalte dargestellt werden.
+    /// Bereinigtes HTML. Darf nur ohne JavaScript und ohne externe Inhalte dargestellt werden.
     pub html: Option<String>,
 }
 
