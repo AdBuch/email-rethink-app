@@ -475,19 +475,27 @@ async fn read_body(
         .iter()
         .find(|fetch| fetch.uid == Some(uid))
         .ok_or(MailError::MessageNotFound)?
-        .size
-        .unwrap_or(0);
-    if size > MAX_BODY_BYTES {
-        return Err(MailError::MessageTooLarge);
-    }
-
-    let messages = collect_uid_fetch(session, uid, "(UID BODY.PEEK[])").await?;
+        .size;
+    validated_body_size(size)?;
+    let query = "(UID BODY.PEEK[])";
+    let messages = collect_uid_fetch(session, uid, query).await?;
     let message = messages
         .iter()
         .find(|fetch| fetch.uid == Some(uid))
         .ok_or(MailError::MessageNotFound)?;
     let raw = message.body().ok_or(MailError::Protocol)?;
+    if raw.len() > MAX_BODY_BYTES as usize {
+        return Err(MailError::MessageTooLarge);
+    }
     Ok(mime::extract_body(raw))
+}
+
+fn validated_body_size(size: Option<u32>) -> Result<u32, MailError> {
+    let size = size.ok_or(MailError::Protocol)?;
+    if size > MAX_BODY_BYTES {
+        return Err(MailError::MessageTooLarge);
+    }
+    Ok(size)
 }
 
 async fn collect_uid_fetch(
@@ -512,6 +520,16 @@ mod tests {
             port,
             username: username.to_owned(),
         }
+    }
+
+    #[test]
+    fn missing_rfc822_size_is_a_protocol_error() {
+        assert_eq!(validated_body_size(None), Err(MailError::Protocol));
+        assert_eq!(
+            validated_body_size(Some(MAX_BODY_BYTES + 1)),
+            Err(MailError::MessageTooLarge)
+        );
+        assert_eq!(validated_body_size(Some(42)), Ok(42));
     }
 
     #[test]
