@@ -1,0 +1,1 @@
+ALTER TABLE message ADD COLUMN sender_auth TEXT NOT NULL DEFAULT 'Unknown';

@@ -13,6 +13,7 @@ val classificationRulesVersion: Long get() = rustClassificationRulesVersion().to
 fun classifyMail(sender: String?, subject: String?, body: MailBody?, signals: HeaderSignals = HeaderSignals()): MailClassification {
     val result = rustClassifyMessage(sender, subject, body?.text?.take(250_000), RustHeaderSignals(
         signals.listUnsubscribe, signals.listId, signals.precedence, signals.autoSubmitted, signals.attachmentNames,
+        ch.emailrethink.transport.rust.SenderAuth.valueOf(signals.senderAuth.name.uppercase()),
     ))
     return MailClassification(
         when (result.category) {

@@ -275,7 +275,7 @@ private fun LiveSettingsDialog(accountId: String, onDismiss: () -> Unit) {
     )
 }
 
-private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert", onPole = true)
+private val pendingClassification = MailClassification(MailCategory.IMPORTANT, "Noch nicht analysiert", onPole = false)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -438,6 +438,11 @@ fun MessageScreen(state: Screen.Message, onBack: () -> Unit) {
                 maxLines = 3, overflow = TextOverflow.Ellipsis,
             )
             Text(senderLabel(state.entry, withAddress = true), style = MaterialTheme.typography.bodyMedium)
+            when (state.entry.signals.senderAuth) {
+                ch.emailrethink.transport.SenderAuth.Fail -> ErrorText("Absender nicht bestätigt")
+                ch.emailrethink.transport.SenderAuth.Unknown -> Text("Absenderprüfung unbekannt")
+                ch.emailrethink.transport.SenderAuth.Pass -> Unit
+            }
             Text(formatDate(state.entry.receivedAtEpochSeconds), style = MaterialTheme.typography.bodySmall)
             Text(classification.category.hint, color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
@@ -506,6 +511,7 @@ private fun senderLabel(entry: InboxEntry, withAddress: Boolean = false): String
     val address = entry.senderAddress?.takeIf { it.isNotBlank() }
     return when {
         name != null && address != null && withAddress -> "$name <$address>"
+        name != null && address != null -> "$name · ${address.substringAfterLast('@')}"
         name != null -> name
         address != null -> address
         else -> "(unbekannter Absender)"

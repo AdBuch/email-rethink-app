@@ -9,6 +9,7 @@
 pub mod classify;
 mod imap;
 mod mime;
+mod sender_auth;
 mod tls;
 
 #[cfg(feature = "test-ca")]
@@ -31,6 +32,15 @@ pub struct ImapAccount {
     pub username: String,
 }
 
+/// Ergebnis der serverseitigen Absenderprüfung.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum SenderAuth {
+    Pass,
+    Fail,
+    #[default]
+    Unknown,
+}
+
 /// Klassifizierungsmerkmale aus Header-Feldern und BODYSTRUCTURE.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct HeaderSignals {
@@ -39,6 +49,7 @@ pub struct HeaderSignals {
     pub precedence: Option<String>,
     pub auto_submitted: Option<String>,
     pub attachment_names: Vec<String>,
+    pub sender_auth: SenderAuth,
 }
 
 /// Kopfdaten einer Nachricht aus UID FETCH (ohne Abruf des Inhalts).

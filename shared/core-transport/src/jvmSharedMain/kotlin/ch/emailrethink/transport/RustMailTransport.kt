@@ -28,6 +28,7 @@ class RustMailTransport : MailTransport {
                         signals = HeaderSignals(
                             it.signals.listUnsubscribe, it.signals.listId, it.signals.precedence,
                             it.signals.autoSubmitted, it.signals.attachmentNames,
+                            SenderAuth.entries.first { auth -> auth.name.equals(it.signals.senderAuth.name, ignoreCase = true) },
                         ),
                     )
                 },

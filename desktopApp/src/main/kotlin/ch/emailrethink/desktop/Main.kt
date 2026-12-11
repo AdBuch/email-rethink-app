@@ -174,7 +174,7 @@ private class DesktopWindow : JFrame("Email Rethink") {
                 )
                 val meta = JPanel(BorderLayout()).apply {
                     isOpaque = false
-                    add(plainLabel(value.header.senderName ?: value.header.senderAddress ?: "Unbekannt"), BorderLayout.CENTER)
+                    add(plainLabel(listOfNotNull(value.header.senderName, value.header.senderAddress).joinToString(" · ").ifBlank { "Unbekannt" }), BorderLayout.CENTER)
                     add(JLabel(value.classification.category.label).apply { foreground = accent }, BorderLayout.EAST)
                 }
                 add(meta, BorderLayout.NORTH)
@@ -383,7 +383,12 @@ private class DesktopWindow : JFrame("Email Rethink") {
                     font = font.deriveFont(Font.BOLD, 23f)
                     alignmentX = Component.LEFT_ALIGNMENT
                 })
-                add(plainLabel(message.header.senderAddress ?: message.header.senderName ?: "Unbekannt"))
+                add(plainLabel(listOfNotNull(message.header.senderName, message.header.senderAddress).joinToString(" · ").ifBlank { "Unbekannt" }))
+                when (message.header.signals.senderAuth) {
+                    ch.emailrethink.transport.SenderAuth.Fail -> add(plainLabel("Absender nicht bestätigt"))
+                    ch.emailrethink.transport.SenderAuth.Unknown -> add(plainLabel("Absenderprüfung unbekannt"))
+                    ch.emailrethink.transport.SenderAuth.Pass -> Unit
+                }
                 add(Box.createVerticalStrut(10))
                 add(JTextArea("Warum hier? ${message.classification.reason}").apply {
                     isEditable = false

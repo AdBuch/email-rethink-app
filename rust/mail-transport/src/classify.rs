@@ -1,4 +1,4 @@
-use crate::HeaderSignals;
+use crate::{HeaderSignals, SenderAuth};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Category {
@@ -236,6 +236,43 @@ fn sender_local_part(sender_address: Option<&str>) -> String {
         .to_lowercase()
 }
 
+const AUTH_KEYWORDS: &[&str] = &[
+    "anmeldecode",
+    "bestätigungscode",
+    "verifizierungscode",
+    "sicherheitscode",
+    "security code",
+    "code:",
+    "verification code",
+    "login-code",
+    "login code",
+    "ihr code",
+    "your code",
+    "otp",
+    "two-factor",
+    "2fa",
+    "zweifaktor",
+];
+const INVOICE_KEYWORDS: &[&str] = &["rechnung", "invoice", "facture", "fattura"];
+const SECURITY_KEYWORDS: &[&str] = &[
+    "kontoaktivität",
+    "login-hinweis",
+    "neuer login",
+    "unbekannter login",
+    "neue anmeldung",
+    "verdächtige anmeldung",
+    "sicherheitswarnung",
+    "security alert",
+    "new sign-in",
+    "new login",
+    "unusual sign-in",
+    "suspicious activity",
+    "passwort geändert",
+    "password changed",
+    "password reset",
+    "passwort zurücksetzen",
+];
+
 pub fn classify(input: &MailInput) -> Classification {
     let hay = haystack(input);
     let attachments_lower: Vec<String> = input
@@ -244,24 +281,7 @@ pub fn classify(input: &MailInput) -> Classification {
         .map(|name| name.to_lowercase())
         .collect();
 
-    let auth_keywords = [
-        "anmeldecode",
-        "bestätigungscode",
-        "verifizierungscode",
-        "sicherheitscode",
-        "security code",
-        "code:",
-        "verification code",
-        "login-code",
-        "login code",
-        "ihr code",
-        "your code",
-        "otp",
-        "two-factor",
-        "2fa",
-        "zweifaktor",
-    ];
-    if let Some(keyword) = contains_any(&hay, &auth_keywords) {
+    if let Some(keyword) = contains_any(&hay, AUTH_KEYWORDS) {
         if let Some(code) = find_code(input.subject, input.body_text) {
             return Classification {
                 category: Category::AuthCode,
@@ -281,8 +301,7 @@ pub fn classify(input: &MailInput) -> Classification {
         };
     }
 
-    let invoice_keywords = ["rechnung", "invoice", "facture", "fattura"];
-    let invoice_signal = contains_any(&hay, &invoice_keywords).is_some()
+    let invoice_signal = contains_any(&hay, INVOICE_KEYWORDS).is_some()
         && (has_amount(&hay)
             || contains_any(
                 &hay,
@@ -402,28 +421,7 @@ pub fn classify(input: &MailInput) -> Classification {
         "ci",
         "pipeline",
     ];
-    let security = contains_any(
-        &hay,
-        &[
-            "kontoaktivität",
-            "login-hinweis",
-            "neuer login",
-            "unbekannter login",
-            "neue anmeldung",
-            "verdächtige anmeldung",
-            "sicherheitswarnung",
-            "security alert",
-            "new sign-in",
-            "new login",
-            "unusual sign-in",
-            "suspicious activity",
-            "passwort geändert",
-            "password changed",
-            "password reset",
-            "passwort zurücksetzen",
-        ],
-    )
-    .is_some();
+    let security = contains_any(&hay, SECURITY_KEYWORDS).is_some();
     let automated = input.auto_submitted.is_some_and(|value| {
         let token = value.split(';').next().unwrap_or_default().trim();
         !token.is_empty() && !token.eq_ignore_ascii_case("no")
@@ -455,7 +453,7 @@ pub fn classify(input: &MailInput) -> Classification {
 /// Increment whenever classification rules or their output change.
 #[uniffi::export]
 pub fn classification_rules_version() -> u32 {
-    2
+    3
 }
 
 /// Stable UniFFI projection of the shared classification rules.
@@ -474,7 +472,7 @@ pub fn classify_message(
     body_text: Option<String>,
     signals: HeaderSignals,
 ) -> MailClassification {
-    let result = classify(&MailInput {
+    let input = MailInput {
         sender_address: sender_address.as_deref(),
         subject: subject.as_deref(),
         body_text: body_text.as_deref(),
@@ -483,7 +481,24 @@ pub fn classify_message(
         precedence: signals.precedence.as_deref(),
         auto_submitted: signals.auto_submitted.as_deref(),
         attachment_names: &signals.attachment_names,
-    });
+    };
+    let mut result = classify(&input);
+    let text = haystack(&input);
+    let sensitive = [AUTH_KEYWORDS, INVOICE_KEYWORDS, SECURITY_KEYWORDS]
+        .iter()
+        .any(|keywords| contains_any(&text, keywords).is_some());
+    if signals.sender_auth == SenderAuth::Fail {
+        result.on_pole = false;
+        result.reason = "Absender nicht bestätigt".to_owned();
+    } else if signals.sender_auth != SenderAuth::Pass
+        && (sensitive
+            || matches!(
+                result.category,
+                Category::AuthCode | Category::Rechnung | Category::System
+            ))
+    {
+        result.on_pole = false;
+    }
     MailClassification {
         category: result.category,
         on_pole: result.on_pole,
@@ -769,13 +784,15 @@ mod tests {
     fn pole_position_is_decided_once_by_rust() {
         for (subject, expected, on_pole) in [
             ("Hallo", Category::Wichtig, true),
-            ("Rechnung: CHF 55", Category::Rechnung, true),
+            ("Rechnung: CHF 55", Category::Rechnung, false),
             ("Vertragsbestätigung", Category::Vertrag, false),
             ("Buchungsbestätigung Flug", Category::Ticket, true),
-            ("Ihr Code: 482913", Category::AuthCode, true),
+            ("Ihr Code: 482913", Category::AuthCode, false),
+            ("Ihr Code", Category::Wichtig, false),
+            ("Ihre Rechnung", Category::Wichtig, false),
             ("Newsletter abmelden", Category::Wichtig, true),
             ("Build fehlgeschlagen", Category::System, false),
-            ("Sicherheitswarnung: neuer Login", Category::System, true),
+            ("Sicherheitswarnung: neuer Login", Category::System, false),
         ] {
             let result = classify_message(
                 None,

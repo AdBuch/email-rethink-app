@@ -17,7 +17,7 @@ use tokio_rustls::{client::TlsStream, rustls::pki_types::ServerName};
 
 pub(crate) type ImapSession = Session<TlsStream<TcpStream>>;
 
-const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)] BODYSTRUCTURE)";
+const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS)] BODYSTRUCTURE)";
 
 /// Interne Stellschrauben. Die Apps verwenden immer [`Options::production`].
 #[derive(Debug, Clone)]
@@ -123,7 +123,7 @@ pub(crate) async fn fetch_inbox(
     }
     with_timeout(options.timeout, async {
         let mut session = connect(account, password, options).await?;
-        let result = read_snapshot(&mut session, &options.mailbox, limit).await;
+        let result = read_snapshot(&mut session, &options.mailbox, limit, &account.host).await;
         // Ein fehlgeschlagenes LOGOUT darf bereits geladene Daten nicht verwerfen.
         let _ = session.logout().await;
         result
@@ -255,6 +255,7 @@ async fn read_snapshot(
     session: &mut ImapSession,
     mailbox_name: &str,
     limit: u32,
+    host: &str,
 ) -> Result<InboxSnapshot, MailError> {
     let folders = {
         let names = session.list(Some(""), Some("*")).await.map_err(map_imap)?;
@@ -278,7 +279,10 @@ async fn read_snapshot(
                     .map_err(map_imap)?;
                 stream.try_collect::<Vec<_>>().await.map_err(map_imap)?
             };
-            headers = fetched.iter().filter_map(header_from_fetch).collect();
+            headers = fetched
+                .iter()
+                .filter_map(|fetch| header_from_fetch(fetch, host))
+                .collect();
             headers.sort_by_key(|a| std::cmp::Reverse(a.uid));
             headers.truncate(limit as usize);
         }
@@ -318,7 +322,7 @@ async fn newest_uid_range(
     })
 }
 
-fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
+fn header_from_fetch(fetch: &Fetch, host: &str) -> Option<MailHeader> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
     let author = envelope
@@ -332,6 +336,7 @@ fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
             None => mailbox.into_owned(),
         })
     });
+    let signals = header_signals(fetch, host, sender_address.as_deref());
     Some(MailHeader {
         uid,
         sender_name: author
@@ -350,11 +355,11 @@ fn header_from_fetch(fetch: &Fetch) -> Option<MailHeader> {
             .and_then(|envelope| envelope.message_id.as_deref())
             .map(|id| String::from_utf8_lossy(id).into_owned()),
         seen: fetch.flags().any(|flag| matches!(flag, Flag::Seen)),
-        signals: header_signals(fetch),
+        signals,
     })
 }
 
-fn header_signals(fetch: &Fetch) -> HeaderSignals {
+fn header_signals(fetch: &Fetch, host: &str, sender: Option<&str>) -> HeaderSignals {
     let message = fetch
         .header()
         .and_then(|raw| mail_parser::MessageParser::default().parse(raw));
@@ -380,6 +385,7 @@ fn header_signals(fetch: &Fetch) -> HeaderSignals {
         precedence: field("precedence"),
         auto_submitted: field("auto-submitted"),
         attachment_names,
+        sender_auth: crate::sender_auth::evaluate(host, fetch.header().unwrap_or_default(), sender),
     }
 }
 

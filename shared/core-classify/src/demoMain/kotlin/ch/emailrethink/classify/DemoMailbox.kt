@@ -10,7 +10,7 @@ const val demoAvailable = true
 fun demoMailbox(now: Long): List<DemoMessage> {
     fun mail(uid: Long, sender: String, address: String, subject: String, text: String, signals: HeaderSignals = HeaderSignals()) =
         DemoMessage(
-            MailHeader(uid, sender, address, subject, now - (7 - uid) * 60, null, false, signals),
+            MailHeader(uid, sender, address, subject, now - (7 - uid) * 60, null, false, signals.copy(senderAuth = ch.emailrethink.transport.SenderAuth.Pass)),
             MailBody(text, null),
         )
 
