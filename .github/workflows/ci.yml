@@ -111,7 +111,7 @@ jobs:
           done
 
       - name: Debug-APK bereitstellen
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: email-rethink-android-debug
           path: androidApp/build/outputs/apk/debug/androidApp-debug.apk
@@ -145,7 +145,7 @@ jobs:
         shell: pwsh
         run: '& desktopApp/build/install/desktopApp/bin/desktopApp.bat --smoke-test'
       - name: Desktop-Distribution bereitstellen
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: email-rethink-desktop-${{ matrix.os }}
           path: desktopApp/build/distributions/*.zip
