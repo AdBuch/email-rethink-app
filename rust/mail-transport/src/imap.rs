@@ -159,17 +159,17 @@ pub(crate) async fn wait_for_inbox_change(
         return Ok(IdleOutcome::Unsupported);
     }
 
-    // SELECT is read-only in practice here: IDLE issues no STORE/EXPUNGE commands.
+    // EXAMINE opens the inbox read-only even when waiting for changes.
     with_timeout(options.timeout, async {
         session
-            .select(&options.mailbox)
+            .examine(&options.mailbox)
             .await
             .map_err(map_imap)
             .map(|_| ())
     })
     .await?;
     let unsolicited = session.unsolicited_responses.clone();
-    // SELECT describes the initial state; only subsequent updates are changes.
+    // EXAMINE describes the initial state; only subsequent updates are changes.
     while unsolicited.try_recv().is_ok() {}
     let mut idle = session.idle();
     with_timeout(options.timeout, async {
