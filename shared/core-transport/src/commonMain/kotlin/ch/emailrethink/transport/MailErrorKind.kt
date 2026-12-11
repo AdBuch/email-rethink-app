@@ -26,6 +26,7 @@ enum class MailErrorKind(val userMessage: String) {
     PROTOCOL("Der Mailserver hat unerwartet geantwortet. Bitte später erneut versuchen."),
     UID_VALIDITY_CHANGED("Der Posteingang wurde auf dem Server neu aufgebaut. Bitte die Liste aktualisieren."),
     MESSAGE_NOT_FOUND("Diese Nachricht ist auf dem Server nicht mehr vorhanden."),
+    MESSAGE_UNREADABLE("Nachricht nicht lesbar"),
     MESSAGE_TOO_LARGE("Diese Nachricht ist zu gross, um sie anzuzeigen."),
     UNKNOWN("Unbekannter Fehler beim Abrufen der Mails.");
 

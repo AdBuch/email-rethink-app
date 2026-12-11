@@ -582,3 +582,28 @@ async fn idle_abbruch_schliesst_tls_socket() {
         .expect("Socket wurde geschlossen")
         .expect("Proxy-Task"));
 }
+
+#[tokio::test]
+async fn tief_verschachtelte_multipart_nachricht_beendet_prozess_nicht() {
+    let user = "deepmime";
+    let mut raw = String::from(
+        "From: a@example.org\r\nTo: test@example.org\r\nSubject: Tief\r\nMIME-Version: 1.0\r\n",
+    );
+    for n in 0..2000 {
+        raw.push_str(&format!(
+            "Content-Type: multipart/mixed; boundary=b{n}\r\n\r\n--b{n}\r\n"
+        ));
+    }
+    raw.push_str("Content-Type: text/plain\r\n\r\nHallo\r\n");
+    for n in (0..2000).rev() {
+        raw.push_str(&format!("--b{n}--\r\n"));
+    }
+    append(user, "INBOX", &raw).await;
+    let _result = fetch_inbox_with(
+        &account("localhost", imaps_port(), user),
+        TEST_PASSWORD,
+        50,
+        trusted("INBOX"),
+    )
+    .await;
+}

@@ -59,6 +59,8 @@ class RustMailTransport : MailTransport {
     private inline fun <T> translatingErrors(block: () -> T): T =
         try {
             block()
+        } catch (_: ch.emailrethink.transport.rust.InternalException) {
+            throw MailTransportException(MailErrorKind.MESSAGE_UNREADABLE)
         } catch (error: MailException) {
             throw MailTransportException(MailErrorKind.fromRustName(error::class.simpleName))
         }

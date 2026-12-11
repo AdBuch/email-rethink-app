@@ -127,3 +127,17 @@ mod tests {
             .contains("<p>Nur HTML</p>"));
     }
 }
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        #[test]
+        fn mime_handles_arbitrary_bytes(raw in proptest::collection::vec(any::<u8>(), 0..4096)) {
+            let _ = decode_header_text(&raw);
+            let _ = extract_body(&raw);
+        }
+    }
+}

@@ -17,7 +17,7 @@ use tokio_rustls::{client::TlsStream, rustls::pki_types::ServerName};
 
 pub(crate) type ImapSession = Session<TlsStream<TcpStream>>;
 
-const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS)] BODYSTRUCTURE)";
+const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS)])";
 
 /// Interne Stellschrauben. Die Apps verwenden immer [`Options::production`].
 #[derive(Debug, Clone)]
@@ -281,8 +281,39 @@ async fn read_snapshot(
             };
             headers = fetched
                 .iter()
-                .filter_map(|fetch| header_from_fetch(fetch, host))
+                .filter_map(|fetch| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        header_from_fetch(fetch, host)
+                    }))
+                    .ok()
+                    .flatten()
+                })
                 .collect();
+            // A malformed BODYSTRUCTURE must not discard the successfully fetched headers.
+            if let Ok(stream) = session
+                .uid_fetch(format!("{lowest}:{highest}"), "(UID BODYSTRUCTURE)")
+                .await
+            {
+                if let Ok(structures) = stream.try_collect::<Vec<_>>().await {
+                    for header in &mut headers {
+                        if let Some(structure) = structures
+                            .iter()
+                            .find(|fetch| fetch.uid == Some(header.uid))
+                            .and_then(Fetch::bodystructure)
+                        {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                collect_attachment_names(
+                                    structure,
+                                    &mut header.signals.attachment_names,
+                                    0,
+                                );
+                            }));
+                            header.signals.attachment_names.sort_unstable();
+                            header.signals.attachment_names.dedup();
+                        }
+                    }
+                }
+            }
             headers.sort_by_key(|a| std::cmp::Reverse(a.uid));
             headers.truncate(limit as usize);
         }
@@ -375,7 +406,7 @@ fn header_signals(fetch: &Fetch, host: &str, sender: Option<&str>) -> HeaderSign
     };
     let mut attachment_names = Vec::new();
     if let Some(structure) = fetch.bodystructure() {
-        collect_attachment_names(structure, &mut attachment_names);
+        collect_attachment_names(structure, &mut attachment_names, 0);
     }
     attachment_names.sort_unstable();
     attachment_names.dedup();
@@ -389,7 +420,10 @@ fn header_signals(fetch: &Fetch, host: &str, sender: Option<&str>) -> HeaderSign
     }
 }
 
-fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<String>) {
+fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<String>, depth: usize) {
+    if depth >= 32 {
+        return;
+    }
     let common = match structure {
         BodyStructure::Basic { common, .. }
         | BodyStructure::Text { common, .. }
@@ -420,7 +454,7 @@ fn collect_attachment_names(structure: &BodyStructure<'_>, names: &mut Vec<Strin
     }
     if let BodyStructure::Multipart { bodies, .. } = structure {
         for body in bodies {
-            collect_attachment_names(body, names);
+            collect_attachment_names(body, names, depth + 1);
         }
     }
 }
@@ -478,6 +512,18 @@ mod tests {
             port,
             username: username.to_owned(),
         }
+    }
+
+    #[test]
+    fn deeply_nested_bodystructure_is_rejected_by_parser() {
+        let leaf = r#"("TEXT" "PLAIN" NIL NIL NIL "7BIT" 4 1)"#;
+        let raw = format!(
+            "* 1 FETCH (UID 1 BODYSTRUCTURE {}{}{})\r\n",
+            "(".repeat(2000),
+            leaf,
+            " \"MIXED\")".repeat(2000)
+        );
+        assert!(Response::parse(raw.as_bytes()).is_err());
     }
 
     #[test]

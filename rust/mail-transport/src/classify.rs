@@ -820,3 +820,17 @@ mod tests {
         assert_eq!(result.category, Category::AuthCode);
     }
 }
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        #[test]
+        fn classification_handles_arbitrary_text(subject in ".{0,512}", body in ".{0,1024}", sender in ".{0,128}") {
+            let _ = find_code(Some(&subject), Some(&body));
+            let _ = classify_message(Some(sender), Some(subject), Some(body), HeaderSignals::default());
+        }
+    }
+}
