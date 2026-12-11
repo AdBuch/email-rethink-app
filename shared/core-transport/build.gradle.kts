@@ -7,6 +7,7 @@ val uniffiKotlinDir = layout.buildDirectory.dir("generated/uniffi/kotlin")
 
 fun Exec.rustInputs() {
     inputs.dir(rustDir.dir("src"))
+    inputs.dir(rustDir.dir("vendor"))
     inputs.files(rustDir.file("Cargo.toml"), rustDir.file("Cargo.lock"), rustDir.file("uniffi.toml"), rustDir.file("rust-toolchain.toml"))
 }
 

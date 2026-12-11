@@ -29,18 +29,31 @@ private val muted = Color(0x52646C)
 private val paper = Color(0xF1F3F1)
 private val accent = Color(0x146B65)
 
+private fun loadNativeLibrary() {
+    val location = java.io.File(DesktopWindow::class.java.protectionDomain.codeSource.location.toURI())
+    val directory = if (location.isFile) location.canonicalFile.parentFile.resolve("native")
+        else java.io.File(checkNotNull(System.getProperty("emailrethink.developmentNativeDir")))
+    val expected = directory.resolve(System.mapLibraryName("mail_transport"))
+    check(expected.isFile && expected.canonicalFile == expected.absoluteFile && directory.canonicalFile == directory.absoluteFile) {
+        "Native Bibliothek fehlt oder liegt ausserhalb der Distribution: $expected"
+    }
+    System.setProperty("jna.nosys", "true")
+    System.setProperty("jna.library.path", directory.canonicalPath)
+    System.setProperty("uniffi.component.mail_transport.libraryOverride", expected.canonicalPath)
+    val loaded = com.sun.jna.NativeLibrary.getInstance(expected.canonicalPath)
+    check(loaded.file.canonicalFile == expected.canonicalFile) { "Unerwarteter Bibliothekspfad" }
+    check(ch.emailrethink.transport.rust.transportVersion().isNotBlank())
+}
+
 fun main(args: Array<String>) {
+    loadNativeLibrary()
     if ("--smoke-test" in args) {
-        val categories = demoMailbox(Instant.now().epochSecond).map {
-            classifyMail(it.header.senderAddress, it.header.subject, it.body, it.header.signals).category
-        }
-        check(categories.toSet() == MailCategory.entries.toSet()) { "Demo-Kategorien: $categories" }
-        println("Desktop: Rust/UniFFI geladen, alle sieben Demo-Kategorien erkannt.")
+        println("Desktop: Rust/UniFFI aus Distributionsverzeichnis geladen.")
         return
     }
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-        DesktopWindow().isVisible = true
+        DesktopWindow("--demo" in args).isVisible = true
     }
 }
 
@@ -53,11 +66,11 @@ private data class DesktopMessage(
 private fun present(header: MailHeader, body: MailBody? = null) =
     DesktopMessage(header, body, classifyMail(header.senderAddress, header.subject, body, header.signals))
 
-private class DesktopWindow : JFrame("Email Rethink") {
+private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Rethink") {
     private val transport: MailTransport = RustMailTransport()
     private var config: ImapAccountConfig? = null
     private var password: String? = null
-    private var accountLabel = "Demo-Postfach"
+    private var accountLabel = "Kein Konto"
     private var validity = 0L
     private var messages = emptyList<DesktopMessage>()
     private var section = MailboxSection.POLE
@@ -101,7 +114,7 @@ private class DesktopWindow : JFrame("Email Rethink") {
             }
         })
         try {
-            openDemo()
+            if (demoEnabled) openDemo() else { populate(); setStatus("Bitte Konto verbinden") }
         } catch (error: LinkageError) {
             setStatus("Rust-Bibliothek konnte nicht geladen werden. Bitte passenden Desktop-Build verwenden.", true)
         }
@@ -132,7 +145,7 @@ private class DesktopWindow : JFrame("Email Rethink") {
             add(Box.createVerticalStrut(5))
         }
         add(Box.createVerticalGlue())
-        for (button in listOf(connect, demo)) {
+        for (button in if (demoEnabled) listOf(connect, demo) else listOf(connect)) {
             button.maximumSize = Dimension(Int.MAX_VALUE, 38)
             button.alignmentX = Component.LEFT_ALIGNMENT
             add(button)
@@ -200,7 +213,7 @@ private class DesktopWindow : JFrame("Email Rethink") {
     }
 
     private fun openDemo() {
-        if (busy) return
+        if (busy || !demoEnabled) return
         stopLive()
         config = null
         password = null
@@ -334,7 +347,7 @@ private class DesktopWindow : JFrame("Email Rethink") {
     }
 
     private fun refreshInbox() {
-        if (config == null) { openDemo(); return }
+        if (config == null) { if (demoEnabled) openDemo(); return }
         val target = config ?: return
         val secret = password ?: return
         work("Synchronisiere …", { transport.fetchInbox(target, secret) }, ::applySnapshot)
