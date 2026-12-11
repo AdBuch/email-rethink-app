@@ -160,6 +160,75 @@ pub async fn wait_for_inbox_change(
     .await
 }
 
+/// One authenticated read-only connection, consumed by a single IDLE wait.
+#[derive(uniffi::Object)]
+pub struct LiveInboxSession {
+    snapshot: InboxSnapshot,
+    session: tokio::sync::Mutex<Option<imap::ImapSession>>,
+    options: imap::Options,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl LiveInboxSession {
+    pub fn snapshot(&self) -> InboxSnapshot {
+        self.snapshot.clone()
+    }
+
+    pub async fn wait_for_change(&self, max_wait_seconds: u32) -> Result<IdleOutcome, MailError> {
+        self.wait_with_hook(max_wait_seconds, || {}).await
+    }
+}
+
+impl LiveInboxSession {
+    async fn wait_with_hook(
+        &self,
+        max_wait_seconds: u32,
+        on_ready: impl FnOnce(),
+    ) -> Result<IdleOutcome, MailError> {
+        let session = self
+            .session
+            .lock()
+            .await
+            .take()
+            .ok_or(MailError::InvalidInput)?;
+        imap::idle_on_session(session, &self.options, max_wait_seconds, true, on_ready).await
+    }
+
+    async fn open(
+        account: &ImapAccount,
+        password: &str,
+        limit: u32,
+        options: imap::Options,
+    ) -> Result<std::sync::Arc<Self>, MailError> {
+        imap::validate(account, password)?;
+        if limit == 0 || limit > MAX_HEADERS {
+            return Err(MailError::InvalidInput);
+        }
+        let (session, snapshot) = imap::with_timeout(options.timeout, async {
+            let mut session = imap::connect(account, password, &options).await?;
+            let snapshot =
+                imap::read_snapshot(&mut session, &options.mailbox, limit, &account.host).await?;
+            Ok((session, snapshot))
+        })
+        .await?;
+        Ok(std::sync::Arc::new(Self {
+            snapshot,
+            session: tokio::sync::Mutex::new(Some(session)),
+            options,
+        }))
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn open_live_inbox(
+    account: ImapAccount,
+    password: String,
+    limit: u32,
+) -> Result<std::sync::Arc<LiveInboxSession>, MailError> {
+    let password = Zeroizing::new(password);
+    LiveInboxSession::open(&account, &password, limit, imap::Options::production()).await
+}
+
 /// Lädt eine Nachricht vollständig und liefert Text- und HTML-Teil.
 /// `uid_validity` ist der Wert, unter dem die UID gespeichert wurde.
 #[uniffi::export(async_runtime = "tokio")]

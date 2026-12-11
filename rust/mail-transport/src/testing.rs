@@ -77,3 +77,20 @@ pub async fn wait_for_inbox_change_with(
     )
     .await
 }
+
+pub async fn open_live_inbox_with(
+    account: &ImapAccount,
+    password: &str,
+    limit: u32,
+    options: TestOptions,
+) -> Result<std::sync::Arc<crate::LiveInboxSession>, MailError> {
+    crate::LiveInboxSession::open(account, password, limit, options.into_options()).await
+}
+
+pub async fn wait_live_with(
+    session: &crate::LiveInboxSession,
+    seconds: u32,
+    ready: impl FnOnce(),
+) -> Result<IdleOutcome, MailError> {
+    session.wait_with_hook(seconds, ready).await
+}

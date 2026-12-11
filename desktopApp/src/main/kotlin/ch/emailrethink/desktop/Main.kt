@@ -79,7 +79,6 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
     private val liveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var liveJob: Job? = null
     private var liveGeneration = 0L
-    private var pendingLiveRefresh = false
 
     private val status = JLabel()
     private val account = JLabel()
@@ -292,7 +291,6 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
         liveGeneration++
         liveJob?.cancel()
         liveJob = null
-        pendingLiveRefresh = false
     }
 
     /** Network work stays off the EDT. Swing state is touched only via invokeLater. */
@@ -308,20 +306,25 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
             }
             while (isActive) {
                 try {
-                    report("Live: wartet auf neue Mails · Maildaten nur im Arbeitsspeicher")
-                    when (transport.waitForInboxChange(target, secret)) {
-                        IdleOutcome.Changed, IdleOutcome.TimedOut -> {
-                            SwingUtilities.invokeLater {
-                                if (generation == liveGeneration && config == target) {
-                                    if (busy) pendingLiveRefresh = true else refreshInbox()
-                                }
+                    report("Live: synchronisiert · Maildaten nur im Arbeitsspeicher")
+                    val connection = transport.openLiveInbox(target, secret)
+                    try {
+                        val snapshot = connection.snapshot
+                        SwingUtilities.invokeLater {
+                            if (generation == liveGeneration && config == target && !busy) {
+                                applySnapshot(snapshot)
+                                setStatus("Live: wartet auf neue Mails · Maildaten nur im Arbeitsspeicher")
                             }
-                            backoff = 5_000L
                         }
-                        IdleOutcome.Unsupported -> {
-                            report("Server unterstützt kein IMAP IDLE · manuell aktualisieren")
-                            break
+                        when (connection.waitForChange()) {
+                            IdleOutcome.Changed, IdleOutcome.TimedOut -> backoff = 5_000L
+                            IdleOutcome.Unsupported -> {
+                                report("Server unterstützt kein IMAP IDLE · manuell aktualisieren")
+                                break
+                            }
                         }
+                    } finally {
+                        connection.close()
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -511,10 +514,6 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
                     refresh.isEnabled = true
                     connect.isEnabled = true
                     demo.isEnabled = true
-                    if (pendingLiveRefresh && config != null) {
-                        pendingLiveRefresh = false
-                        refreshInbox()
-                    }
                 }
             }
         }.execute()

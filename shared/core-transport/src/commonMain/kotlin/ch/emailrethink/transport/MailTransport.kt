@@ -49,7 +49,15 @@ class MailTransportException(val kind: MailErrorKind) : Exception(kind.name)
  * auf Android über [ch.emailrethink.transport] `RustMailTransport`, auf iOS über
  * die Swift-Bindings desselben Kerns.
  */
+interface LiveInboxConnection {
+    val snapshot: InboxSnapshot
+    suspend fun waitForChange(maxWaitSeconds: Int = DEFAULT_IDLE_WAIT_SECONDS): IdleOutcome
+    fun close()
+}
+
 interface MailTransport {
+    suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): LiveInboxConnection
+
     @Throws(MailTransportException::class, CancellationException::class)
     suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): InboxSnapshot
 

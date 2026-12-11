@@ -13,7 +13,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import ch.emailrethink.android.MailBackend.toConfig
 import ch.emailrethink.transport.IdleOutcome
 import ch.emailrethink.transport.MailErrorKind
 import ch.emailrethink.transport.MailTransportException
@@ -33,8 +32,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 /** One IDLE connection for the opted-in account, independent of the activity lifecycle. */
 class LiveInboxService : Service() {
@@ -99,57 +96,41 @@ class LiveInboxService : Service() {
 
     private suspend fun runConnected(accountId: String) {
         var backoff = 5_000L
-        var syncRequired = true
         while (currentCoroutineContext().isActive && LiveMode.state.value.accountId == accountId) {
             try {
-                if (syncRequired) {
-                    status(accountId, LivePhase.Syncing)
-                    when (val outcome = InboxSync.run(this, accountId)) {
-                        SyncOutcome.NoAccount -> {
-                            LiveMode.disable(this, accountId)
-                            stopSelf()
-                            return
-                        }
-                        is SyncOutcome.NeedsAttention -> {
-                            pause(accountId, LivePhase.NeedsAttention, outcome.kind.userMessage)
-                            return
-                        }
-                        is SyncOutcome.Transient -> throw MailTransportException(outcome.kind)
-                        is SyncOutcome.Synced -> {
+                status(accountId, LivePhase.Syncing)
+                when (val outcome = InboxSync.run(this, accountId, live = true)) {
+                    SyncOutcome.NoAccount -> {
+                        LiveMode.disable(this, accountId)
+                        stopSelf()
+                        return
+                    }
+                    is SyncOutcome.NeedsAttention -> {
+                        pause(accountId, LivePhase.NeedsAttention, outcome.kind.userMessage)
+                        return
+                    }
+                    is SyncOutcome.Transient -> throw MailTransportException(outcome.kind)
+                    is SyncOutcome.Synced -> {
+                        val connection = checkNotNull(outcome.connection)
+                        try {
                             currentCoroutineContext().ensureActive()
                             if (LiveMode.state.value.accountId != accountId) return
+                            if (SecretStore(applicationContext).credentialsInvalid(accountId)) {
+                                pause(accountId, LivePhase.NeedsAttention, MailErrorKind.AUTHENTICATION_FAILED.userMessage)
+                                return
+                            }
                             MailNotifier.notifyFresh(this, outcome.fresh)
+                            status(accountId, LivePhase.Waiting)
+                            when (connection.waitForChange()) {
+                                IdleOutcome.Changed, IdleOutcome.TimedOut -> backoff = 5_000L
+                                IdleOutcome.Unsupported -> {
+                                    pause(accountId, LivePhase.Unsupported, null)
+                                    return
+                                }
+                            }
+                        } finally {
+                            connection.close()
                         }
-                    }
-                    syncRequired = false
-                }
-
-                // The long-lived IDLE socket never holds the sync lock. Read
-                // credentials under the same lock as account removal/replacement.
-                val credentials = MailBackend.syncLock.withLock {
-                    withContext(Dispatchers.IO) {
-                        val account = MailBackend.store(this@LiveInboxService).account()
-                        if (account?.id != accountId) null
-                        else if (SecretStore(applicationContext).credentialsInvalid(accountId)) throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED)
-                        else account.toConfig() to (SecretStore(applicationContext).password(accountId)
-                            ?: throw MailTransportException(MailErrorKind.AUTHENTICATION_FAILED))
-                    }
-                }
-                if (credentials == null) {
-                    LiveMode.disable(this, accountId)
-                    stopSelf()
-                    return
-                }
-                status(accountId, LivePhase.Waiting)
-                when (MailBackend.withLogin(this, accountId) { password -> MailBackend.transport.waitForInboxChange(credentials.first, password) }) {
-                    IdleOutcome.Changed, IdleOutcome.TimedOut -> {
-                        // A timeout also reconciles changes arriving between two IDLE sessions.
-                        syncRequired = true
-                        backoff = 5_000L
-                    }
-                    IdleOutcome.Unsupported -> {
-                        pause(accountId, LivePhase.Unsupported, null)
-                        return
                     }
                 }
             } catch (error: CancellationException) {
@@ -162,12 +143,10 @@ class LiveInboxService : Service() {
                 status(accountId, LivePhase.Retrying, error.kind.userMessage)
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(300_000L)
-                syncRequired = true
             } catch (_: Exception) {
                 status(accountId, LivePhase.Retrying, "Synchronisation vorübergehend nicht verfügbar")
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(300_000L)
-                syncRequired = true
             }
         }
     }

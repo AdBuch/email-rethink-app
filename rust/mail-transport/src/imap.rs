@@ -63,7 +63,7 @@ pub(crate) fn validate(account: &ImapAccount, password: &str) -> Result<(), Mail
     Ok(())
 }
 
-async fn with_timeout<T>(
+pub(crate) async fn with_timeout<T>(
     limit: Duration,
     work: impl Future<Output = Result<T, MailError>>,
 ) -> Result<T, MailError> {
@@ -144,7 +144,21 @@ pub(crate) async fn wait_for_inbox_change(
         return Err(MailError::InvalidInput);
     }
 
-    let mut session = with_timeout(options.timeout, connect(account, password, options)).await?;
+    let session = with_timeout(options.timeout, connect(account, password, options)).await?;
+    idle_on_session(session, options, max_wait_seconds, false, on_ready).await
+}
+
+/// IDLE reuses the authenticated session and selected mailbox of a snapshot.
+pub(crate) async fn idle_on_session(
+    mut session: ImapSession,
+    options: &Options,
+    max_wait_seconds: u32,
+    selected: bool,
+    on_ready: impl FnOnce(),
+) -> Result<IdleOutcome, MailError> {
+    if max_wait_seconds == 0 {
+        return Err(MailError::InvalidInput);
+    }
     let supports_idle = with_timeout(options.timeout, async {
         let capabilities = session.capabilities().await.map_err(map_imap)?;
         Ok(capabilities.iter().any(|capability| {
@@ -159,18 +173,20 @@ pub(crate) async fn wait_for_inbox_change(
         return Ok(IdleOutcome::Unsupported);
     }
 
-    // EXAMINE opens the inbox read-only even when waiting for changes.
-    with_timeout(options.timeout, async {
-        session
-            .examine(&options.mailbox)
-            .await
-            .map_err(map_imap)
-            .map(|_| ())
-    })
-    .await?;
     let unsolicited = session.unsolicited_responses.clone();
-    // EXAMINE describes the initial state; only subsequent updates are changes.
-    while unsolicited.try_recv().is_ok() {}
+    if !selected {
+        // EXAMINE opens the inbox read-only even when waiting for changes.
+        with_timeout(options.timeout, async {
+            session
+                .examine(&options.mailbox)
+                .await
+                .map_err(map_imap)
+                .map(|_| ())
+        })
+        .await?;
+        while unsolicited.try_recv().is_ok() {}
+    }
+    // On a reused session, retain changes received during/after the snapshot.
     let mut idle = session.idle();
     with_timeout(options.timeout, async {
         idle.init().await.map_err(map_imap)
@@ -251,7 +267,7 @@ pub(crate) async fn fetch_body(
     .await
 }
 
-async fn read_snapshot(
+pub(crate) async fn read_snapshot(
     session: &mut ImapSession,
     mailbox_name: &str,
     limit: u32,
@@ -268,6 +284,7 @@ async fn read_snapshot(
 
     let mailbox = session.examine(mailbox_name).await.map_err(map_imap)?;
     let uid_validity = mailbox.uid_validity.ok_or(MailError::Protocol)?;
+    while session.unsolicited_responses.try_recv().is_ok() {}
 
     let mut headers = Vec::new();
     if mailbox.exists > 0 {
