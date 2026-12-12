@@ -7,6 +7,11 @@ data class ImapAccountConfig(val host: String, val port: Int, val username: Stri
 
 enum class SenderAuth { Pass, Fail, Unknown }
 
+enum class BodyStructureState { Pending, Loaded, Unavailable }
+
+data class KnownBodyStructure(val uid: Long, val state: BodyStructureState, val attachmentNames: List<String>)
+data class KnownBodyStructures(val uidValidity: Long, val entries: List<KnownBodyStructure>)
+
 data class HeaderSignals(
     val listUnsubscribe: String? = null,
     val listId: String? = null,
@@ -26,6 +31,7 @@ data class MailHeader(
     val messageId: String?,
     val seen: Boolean,
     val signals: HeaderSignals = HeaderSignals(),
+    val bodyStructureState: BodyStructureState = BodyStructureState.Pending,
 )
 
 /** Momentaufnahme des Posteingangs; [headers] neueste zuerst. */
@@ -33,7 +39,11 @@ data class InboxSnapshot(
     val uidValidity: Long,
     val folders: List<String>,
     val headers: List<MailHeader>,
-)
+) {
+    fun knownBodyStructures() = KnownBodyStructures(uidValidity, headers
+        .filter { it.bodyStructureState != BodyStructureState.Pending }
+        .map { KnownBodyStructure(it.uid, it.bodyStructureState, it.signals.attachmentNames) })
+}
 
 enum class IdleOutcome { Changed, TimedOut, Unsupported }
 
@@ -56,10 +66,10 @@ interface LiveInboxConnection {
 }
 
 interface MailTransport {
-    suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): LiveInboxConnection
+    suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int = 50, known: KnownBodyStructures? = null): LiveInboxConnection
 
     @Throws(MailTransportException::class, CancellationException::class)
-    suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int = 50): InboxSnapshot
+    suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int = 50, known: KnownBodyStructures? = null): InboxSnapshot
 
     @Throws(MailTransportException::class, CancellationException::class)
     suspend fun waitForInboxChange(account: ImapAccountConfig, secret: String, maxWaitSeconds: Int = DEFAULT_IDLE_WAIT_SECONDS): IdleOutcome

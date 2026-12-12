@@ -9,6 +9,7 @@ import ch.emailrethink.transport.MailBody
 import ch.emailrethink.classify.MailCategory
 import ch.emailrethink.classify.MailClassification
 import ch.emailrethink.transport.MailHeader
+import ch.emailrethink.transport.BodyStructureState
 import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,6 +72,27 @@ class InboxStoreTest {
             "auto-generated", listOf("1:Rechnung.pdf", "Zürich.pkpass"))
         store.applySnapshot(account.id, snapshot(7, header(1, "Ausgabe").copy(signals = signals)))
         assertEquals(signals, store.inbox(account.id, 50).single().signals)
+    }
+
+    @Test
+    fun bodystructureCacheGiltNurFuerDieGespeicherteUidValidity() {
+        val store = newStore()
+        val invoice = header(1, "Rechnung").copy(
+            signals = HeaderSignals(attachmentNames = listOf("rechnung.pdf")),
+            bodyStructureState = BodyStructureState.Loaded,
+        )
+        val failed = header(2, "Tief").copy(bodyStructureState = BodyStructureState.Unavailable)
+        val empty = header(3, "Text").copy(bodyStructureState = BodyStructureState.Loaded)
+        store.applySnapshot(account.id, snapshot(7, invoice, failed, empty, header(4, "Noch offen")))
+        val known = assertNotNull(store.knownBodyStructures(account.id))
+        assertEquals(7L, known.uidValidity)
+        assertEquals(listOf(3L, 2L, 1L), known.entries.map { it.uid })
+        assertEquals(BodyStructureState.Unavailable, known.entries.first { it.uid == 2L }.state)
+        assertEquals(listOf("rechnung.pdf"), known.entries.first { it.uid == 1L }.attachmentNames)
+        store.applySnapshot(account.id, snapshot(8, header(1, "Neu")))
+        assertEquals(8L, store.knownBodyStructures(account.id)?.uidValidity)
+        assertEquals(emptyList(), store.knownBodyStructures(account.id)?.entries)
+        store.close()
     }
 
     @Test
@@ -173,7 +195,7 @@ class InboxStoreTest {
         driver.execute(null, "INSERT INTO message (id) VALUES ('alt')", 0)
         MailDatabase.Schema.migrate(driver, 1L, MailDatabase.Schema.version)
         val database = MailDatabase(driver)
-        assertEquals(4L, MailDatabase.Schema.version)
+        assertEquals(5L, MailDatabase.Schema.version)
         val original = driver.executeQuery(null, "SELECT id, attachment_names FROM message", { cursor ->
             check(cursor.next().value)
             QueryResult.Value(cursor.getString(0) to cursor.getString(1))

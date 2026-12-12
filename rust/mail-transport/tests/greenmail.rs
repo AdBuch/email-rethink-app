@@ -314,7 +314,7 @@ async fn negativ_falscher_hostname() {
 async fn negativ_unbekannte_zertifizierungsstelle_ueber_die_produktive_schnittstelle() {
     // Genau die Funktion, die die Apps aufrufen: ohne Test-CA muss sie ablehnen.
     let acc = account("localhost", imaps_port(), "liste");
-    let result = mail_transport::fetch_inbox(acc.clone(), TEST_PASSWORD.to_owned(), 10).await;
+    let result = mail_transport::fetch_inbox(acc.clone(), TEST_PASSWORD.to_owned(), 10, None).await;
     assert_eq!(result, Err(MailError::TlsCertificateUntrusted));
 
     let result = fetch_inbox_with(&acc, TEST_PASSWORD, 10, untrusted()).await;
@@ -782,5 +782,129 @@ async fn bodystructure_batchfehler_isoliert_uid_und_idle_bleibt_funktionsfaehig(
         3,
         "IDLE nutzt die neue saubere Sitzung"
     );
+    relay.abort();
+}
+
+#[tokio::test]
+async fn fallback_budget_und_cache_begrenzen_60_defekte_strukturen() {
+    use mail_transport::{BodyStructureState, KnownBodyStructure, KnownBodyStructures};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let user = "budgetfallback";
+    let mut seed = open_session(
+        &account("localhost", imaps_port(), user),
+        TEST_PASSWORD,
+        trusted("INBOX"),
+    )
+    .await
+    .unwrap();
+    let invoice = concat!(
+        "From: Shop <shop@example.org>\r\nTo: test@example.org\r\nSubject: Rechnung\r\n",
+        "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=beleg\r\n\r\n",
+        "--beleg\r\nContent-Type: text/plain\r\n\r\nRechnung\r\n",
+        "--beleg\r\nContent-Type: application/pdf; name=rechnung.pdf\r\n",
+        "Content-Disposition: attachment; filename=rechnung.pdf\r\n\r\nPDF\r\n--beleg--\r\n",
+    );
+    // Oldest invoice; the limited fallback must prioritise this attachment hint.
+    seed.append("INBOX", None, None, invoice.as_bytes())
+        .await
+        .unwrap();
+    let mut deep = String::from(
+        "From: a@example.org\r\nTo: test@example.org\r\nSubject: Tief\r\nMIME-Version: 1.0\r\n",
+    );
+    for n in 0..48 {
+        deep.push_str(&format!(
+            "Content-Type: multipart/mixed; boundary=b{n}\r\n\r\n--b{n}\r\n"
+        ));
+    }
+    deep.push_str("Content-Type: text/plain\r\n\r\nHallo\r\n");
+    for n in (0..48).rev() {
+        deep.push_str(&format!("--b{n}--\r\n"));
+    }
+    for _ in 0..60 {
+        seed.append("INBOX", None, None, deep.as_bytes())
+            .await
+            .unwrap();
+    }
+    let _ = seed.logout().await;
+
+    // Each new TLS socket is one possible new LOGIN; no traffic inspection.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connects = Arc::new(AtomicUsize::new(0));
+    let counter = connects.clone();
+    let relay = tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut server = TcpStream::connect(("127.0.0.1", imaps_port()))
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+            });
+        }
+    });
+    let acc = account("localhost", port, user);
+    let start = Instant::now();
+    let live =
+        mail_transport::testing::open_live_inbox_with(&acc, TEST_PASSWORD, 61, trusted("INBOX"))
+            .await
+            .expect("Header bleiben auch bei ausgeschöpftem Budget erhalten");
+    assert!(start.elapsed() < Duration::from_secs(20));
+    let before = connects.load(Ordering::SeqCst);
+    assert!(
+        (2..=4).contains(&before),
+        "maximal 4 Logins, tatsächlich {before}"
+    );
+    let snapshot = live.snapshot();
+    assert_eq!(snapshot.headers.len(), 61);
+    let invoice = snapshot
+        .headers
+        .iter()
+        .find(|h| h.subject.as_deref() == Some("Rechnung"))
+        .unwrap();
+    assert_eq!(invoice.signals.attachment_names, ["rechnung.pdf"]);
+    assert_eq!(invoice.body_structure_state, BodyStructureState::Loaded);
+    assert_eq!(
+        snapshot
+            .headers
+            .iter()
+            .filter(|h| h.body_structure_state == BodyStructureState::Unavailable)
+            .count(),
+        60
+    );
+    // The caller's persisted cache is represented here by its exact wire record.
+    let known = KnownBodyStructures {
+        uid_validity: snapshot.uid_validity,
+        entries: snapshot
+            .headers
+            .iter()
+            .map(|h| KnownBodyStructure {
+                uid: h.uid,
+                state: h.body_structure_state,
+                attachment_names: h.signals.attachment_names.clone(),
+            })
+            .collect(),
+    };
+    drop(live);
+    let second = mail_transport::testing::open_live_inbox_cached_with(
+        &acc,
+        TEST_PASSWORD,
+        61,
+        &known,
+        trusted("INBOX"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.snapshot(), snapshot);
+    assert_eq!(
+        connects.load(Ordering::SeqCst),
+        before + 1,
+        "kein neuer Fallback für bekannte UIDs"
+    );
+    drop(second);
     relay.abort();
 }

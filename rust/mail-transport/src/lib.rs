@@ -52,6 +52,31 @@ pub struct HeaderSignals {
     pub sender_auth: SenderAuth,
 }
 
+/// Cache status of optional attachment metadata. Unavailable includes UIDs
+/// skipped when the fallback budget was exhausted; retry only on UIDVALIDITY reset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum BodyStructureState {
+    #[default]
+    Pending,
+    Loaded,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KnownBodyStructure {
+    pub uid: u32,
+    pub state: BodyStructureState,
+    pub attachment_names: Vec<String>,
+}
+
+/// Scoped to the same account and mailbox by the caller. Never reuse on a
+/// different UIDVALIDITY, even if the numeric UIDs happen to match.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KnownBodyStructures {
+    pub uid_validity: u32,
+    pub entries: Vec<KnownBodyStructure>,
+}
+
 /// Kopfdaten einer Nachricht aus UID FETCH (ohne Abruf des Inhalts).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MailHeader {
@@ -64,6 +89,7 @@ pub struct MailHeader {
     pub message_id: Option<String>,
     pub seen: bool,
     pub signals: HeaderSignals,
+    pub body_structure_state: BodyStructureState,
 }
 
 /// Momentaufnahme des Posteingangs.
@@ -125,9 +151,17 @@ pub async fn fetch_inbox(
     account: ImapAccount,
     password: String,
     limit: u32,
+    known: Option<KnownBodyStructures>,
 ) -> Result<InboxSnapshot, MailError> {
     let password = Zeroizing::new(password);
-    imap::fetch_inbox(&account, &password, limit, &imap::Options::production()).await
+    imap::fetch_inbox(
+        &account,
+        &password,
+        limit,
+        known.as_ref(),
+        &imap::Options::production(),
+    )
+    .await
 }
 
 /// Ergebnis einer einzelnen, zeitlich begrenzten IMAP-IDLE-Sitzung.
@@ -164,7 +198,7 @@ pub async fn wait_for_inbox_change(
 #[derive(uniffi::Object)]
 pub struct LiveInboxSession {
     snapshot: InboxSnapshot,
-    session: tokio::sync::Mutex<Option<imap::ImapSession>>,
+    session: tokio::sync::Mutex<Option<Option<imap::ImapSession>>>,
     options: imap::Options,
 }
 
@@ -185,29 +219,39 @@ impl LiveInboxSession {
         max_wait_seconds: u32,
         on_ready: impl FnOnce(),
     ) -> Result<IdleOutcome, MailError> {
+        if max_wait_seconds == 0 {
+            return Err(MailError::InvalidInput);
+        }
         let session = self
             .session
             .lock()
             .await
             .take()
             .ok_or(MailError::InvalidInput)?;
-        imap::idle_on_session(session, &self.options, max_wait_seconds, true, on_ready).await
+        match session {
+            Some(session) => {
+                imap::idle_on_session(session, &self.options, max_wait_seconds, true, on_ready)
+                    .await
+            }
+            // No clean socket remains. The caller has already persisted the
+            // snapshot/cache, so request a new sync, not IDLE on a dirty parser.
+            None => Ok(IdleOutcome::Changed),
+        }
     }
 
     async fn open(
         account: &ImapAccount,
         password: &str,
         limit: u32,
+        known: Option<&KnownBodyStructures>,
         options: imap::Options,
     ) -> Result<std::sync::Arc<Self>, MailError> {
         imap::validate(account, password)?;
         if limit == 0 || limit > MAX_HEADERS {
             return Err(MailError::InvalidInput);
         }
-        let (session, snapshot) = imap::with_timeout(options.timeout, async {
-            imap::read_snapshot(account, password, limit, &options).await
-        })
-        .await?;
+        let (session, snapshot) =
+            imap::read_snapshot(account, password, limit, known, &options).await?;
         Ok(std::sync::Arc::new(Self {
             snapshot,
             session: tokio::sync::Mutex::new(Some(session)),
@@ -221,9 +265,17 @@ pub async fn open_live_inbox(
     account: ImapAccount,
     password: String,
     limit: u32,
+    known: Option<KnownBodyStructures>,
 ) -> Result<std::sync::Arc<LiveInboxSession>, MailError> {
     let password = Zeroizing::new(password);
-    LiveInboxSession::open(&account, &password, limit, imap::Options::production()).await
+    LiveInboxSession::open(
+        &account,
+        &password,
+        limit,
+        known.as_ref(),
+        imap::Options::production(),
+    )
+    .await
 }
 
 /// Lädt eine Nachricht vollständig und liefert Text- und HTML-Teil.

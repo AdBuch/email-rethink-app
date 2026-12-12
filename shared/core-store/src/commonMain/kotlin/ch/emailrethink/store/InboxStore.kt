@@ -4,6 +4,9 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
+import ch.emailrethink.transport.BodyStructureState
+import ch.emailrethink.transport.KnownBodyStructure
+import ch.emailrethink.transport.KnownBodyStructures
 import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.SenderAuth
 import ch.emailrethink.transport.MailBody
@@ -131,9 +134,23 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                     auto_submitted = header.signals.autoSubmitted,
                     attachment_names = names,
                     sender_auth = signals.senderAuth.name,
+                    body_structure_state = header.bodyStructureState.name,
                 )
             }
         }
+    }
+
+    /** Persist both positive and negative attachment metadata for this mailbox generation. */
+    fun knownBodyStructures(accountId: String): KnownBodyStructures? {
+        val validity = queries.selectFolder(accountId, INBOX).executeAsOneOrNull()?.uid_validity
+            ?: return null
+        val entries = queries.selectInbox(accountId, INBOX, 200L).executeAsList().mapNotNull { row ->
+            val state = BodyStructureState.entries.firstOrNull { it.name == row.body_structure_state }
+                ?: BodyStructureState.Pending
+            if (state == BodyStructureState.Pending) null
+            else KnownBodyStructure(row.remote_uid, state, decodeAttachmentNames(row.attachment_names))
+        }
+        return KnownBodyStructures(validity, entries)
     }
 
     /** An empty but already synchronised inbox still has a snapshot. */

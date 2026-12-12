@@ -44,11 +44,12 @@ object InboxSync {
                 val (known, before) = withContext(Dispatchers.IO) {
                     store.hasInboxSnapshot(account.id) to store.inbox(account.id, MailBackend.INBOX_LIMIT).mapTo(HashSet()) { it.id }
                 }
+                val structures = withContext(Dispatchers.IO) { store.knownBodyStructures(account.id) }
                 val snapshot = MailBackend.withLogin(context, account.id) { password ->
                     if (live) {
-                        MailBackend.transport.openLiveInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                        MailBackend.transport.openLiveInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT, structures)
                             .also { connection = it }.snapshot
-                    } else MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT)
+                    } else MailBackend.transport.fetchInbox(account.toConfig(), password, MailBackend.INBOX_LIMIT, structures)
                 }
                 val fresh = withContext(Dispatchers.IO) {
                     store.applySnapshot(account.id, snapshot)

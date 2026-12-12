@@ -297,7 +297,9 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
     private fun startLive(target: ImapAccountConfig, secret: String) {
         stopLive()
         val generation = liveGeneration
+        val initialKnown = InboxSnapshot(validity, emptyList(), messages.map { it.header }).knownBodyStructures()
         liveJob = liveScope.launch {
+            var known = initialKnown
             var backoff = 5_000L
             fun report(text: String, error: Boolean = false) {
                 SwingUtilities.invokeLater {
@@ -307,9 +309,10 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
             while (isActive) {
                 try {
                     report("Live: synchronisiert · Maildaten nur im Arbeitsspeicher")
-                    val connection = transport.openLiveInbox(target, secret)
+                    val connection = transport.openLiveInbox(target, secret, known = known)
                     try {
                         val snapshot = connection.snapshot
+                        known = snapshot.knownBodyStructures()
                         SwingUtilities.invokeLater {
                             if (generation == liveGeneration && config == target && !busy) {
                                 applySnapshot(snapshot)
@@ -353,7 +356,8 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
         if (config == null) { if (demoEnabled) openDemo(); return }
         val target = config ?: return
         val secret = password ?: return
-        work("Synchronisiere …", { transport.fetchInbox(target, secret) }, ::applySnapshot)
+        val known = InboxSnapshot(validity, emptyList(), messages.map { it.header }).knownBodyStructures()
+        work("Synchronisiere …", { transport.fetchInbox(target, secret, known = known) }, ::applySnapshot)
     }
 
     private fun applySnapshot(snapshot: InboxSnapshot) {
