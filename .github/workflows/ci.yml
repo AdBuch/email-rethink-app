@@ -88,6 +88,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: false
+      - name: Android SDK 36
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print -quit)"
+            test -n "$SDKMANAGER"
+            "$SDKMANAGER" "platforms;android-36"
+          fi
       - name: Gradle-Wrapper-Prüfsumme
         run: echo "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
       - name: Rust-Targets und cargo-ndk
@@ -129,6 +139,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: false
       - name: Rust-Toolchain (rust-toolchain.toml)
         shell: bash
         working-directory: rust/mail-transport
