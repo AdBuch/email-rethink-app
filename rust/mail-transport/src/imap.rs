@@ -296,23 +296,17 @@ pub(crate) async fn read_snapshot(
                     .map_err(map_imap)?;
                 stream.try_collect::<Vec<_>>().await.map_err(map_imap)?
             };
-            headers = fetched
-                .iter()
-                .filter_map(|fetch| {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        header_from_fetch(fetch, host)
-                    }))
-                    .ok()
-                    .flatten()
-                })
-                .collect();
+            let mut parsed_headers = read_headers(&fetched, host);
             // A malformed BODYSTRUCTURE must not discard the successfully fetched headers.
             if let Ok(stream) = session
                 .uid_fetch(format!("{lowest}:{highest}"), "(UID BODYSTRUCTURE)")
                 .await
             {
                 if let Ok(structures) = stream.try_collect::<Vec<_>>().await {
-                    for header in &mut headers {
+                    for (header, readable) in &mut parsed_headers {
+                        if !*readable {
+                            continue;
+                        }
                         if let Some(structure) = structures
                             .iter()
                             .find(|fetch| fetch.uid == Some(header.uid))
@@ -331,6 +325,10 @@ pub(crate) async fn read_snapshot(
                     }
                 }
             }
+            headers = parsed_headers
+                .into_iter()
+                .map(|(header, _)| header)
+                .collect();
             headers.sort_by_key(|a| std::cmp::Reverse(a.uid));
             headers.truncate(limit as usize);
         }
@@ -370,6 +368,44 @@ async fn newest_uid_range(
     })
 }
 
+/// A failed message still has a stable identity, but must not inherit any
+/// classification signals (including attachment names fetched later).
+fn read_headers(fetched: &[Fetch], host: &str) -> Vec<(MailHeader, bool)> {
+    fetched
+        .iter()
+        .filter_map(|fetch| {
+            let uid = fetch.uid?;
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                header_from_fetch(fetch, host)
+            })) {
+                Ok(Some(header)) => Some((header, true)),
+                Ok(None) => None,
+                Err(_) => Some((
+                    MailHeader {
+                        uid,
+                        sender_name: None,
+                        sender_address: None,
+                        subject: Some("Nachricht nicht lesbar".to_owned()),
+                        internal_date_epoch_seconds: fetch
+                            .internal_date()
+                            .map(|date| date.timestamp())
+                            .unwrap_or(0),
+                        message_id: None,
+                        seen: fetch.flags().any(|flag| matches!(flag, Flag::Seen)),
+                        signals: HeaderSignals::default(),
+                    },
+                    false,
+                )),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    static PANIC_HEADER_UID: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 fn header_from_fetch(fetch: &Fetch, host: &str) -> Option<MailHeader> {
     let uid = fetch.uid?;
     let envelope = fetch.envelope();
@@ -385,6 +421,10 @@ fn header_from_fetch(fetch: &Fetch, host: &str) -> Option<MailHeader> {
         })
     });
     let signals = header_signals(fetch, host, sender_address.as_deref());
+    #[cfg(test)]
+    PANIC_HEADER_UID.with(|bad_uid| {
+        assert_ne!(bad_uid.get(), Some(uid), "Test-Panik im Nachrichtenparser");
+    });
     Some(MailHeader {
         uid,
         sender_name: author
@@ -536,6 +576,83 @@ mod tests {
             host: host.to_owned(),
             port,
             username: username.to_owned(),
+        }
+    }
+
+    #[tokio::test]
+    async fn panic_isoliert_eine_nachricht_im_snapshot() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        // Real async-imap FETCH objects, produced by a local in-memory IMAP peer.
+        let (client, server) = tokio::io::duplex(8192);
+        let peer = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server);
+            let mut read = BufReader::new(read);
+            write.write_all(b"* OK Testserver\r\n").await.unwrap();
+            let mut command = String::new();
+            read.read_line(&mut command).await.unwrap();
+            let tag = command.split_whitespace().next().unwrap();
+            write
+                .write_all(format!("{tag} OK LOGIN\r\n").as_bytes())
+                .await
+                .unwrap();
+            command.clear();
+            read.read_line(&mut command).await.unwrap();
+            let tag = command.split_whitespace().next().unwrap();
+            let raw = "List-ID: <list.example.org>\r\nAuthentication-Results: mx.google.com; dmarc=pass\r\n\r\n";
+            for (sequence, uid) in (11..=13).enumerate() {
+                let fetch = format!(
+                    "* {} FETCH (UID {uid} FLAGS (\\Seen) INTERNALDATE \"12-Dec-2026 10:00:00 +0000\" ENVELOPE (NIL \"Betreff {uid}\" ((\"Sender\" NIL \"a\" \"example.org\")) NIL NIL NIL NIL NIL NIL \"<{uid}@example.org>\") RFC822.HEADER {{{}}}\r\n{raw})\r\n",
+                    sequence + 1, raw.len()
+                );
+                write.write_all(fetch.as_bytes()).await.unwrap();
+            }
+            write
+                .write_all(format!("{tag} OK FETCH\r\n").as_bytes())
+                .await
+                .unwrap();
+        });
+        let mut client = async_imap::Client::new(client);
+        client.read_response().await.unwrap().unwrap();
+        let mut session = client.login("test", "test").await.unwrap();
+        let fetched: Vec<_> = session
+            .uid_fetch("11:13", HEADER_QUERY)
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        peer.await.unwrap();
+
+        PANIC_HEADER_UID.with(|bad_uid| bad_uid.set(Some(12)));
+        let headers = read_headers(&fetched, "imap.gmail.com");
+        PANIC_HEADER_UID.with(|bad_uid| bad_uid.set(None));
+
+        assert_eq!(headers.len(), 3);
+        for (index, (header, readable)) in headers.iter().enumerate() {
+            let uid = 11 + index as u32;
+            assert_eq!(header.uid, uid);
+            assert!(header.seen);
+            assert!(header.internal_date_epoch_seconds > 0);
+            if uid == 12 {
+                assert!(!*readable);
+                assert_eq!(header.subject.as_deref(), Some("Nachricht nicht lesbar"));
+                assert_eq!(header.sender_name, None);
+                assert_eq!(header.sender_address, None);
+                assert_eq!(header.message_id, None);
+                assert_eq!(header.signals, HeaderSignals::default());
+            } else {
+                assert!(*readable);
+                assert_eq!(header.subject, Some(format!("Betreff {uid}")));
+                assert_eq!(header.sender_name.as_deref(), Some("Sender"));
+                assert_eq!(header.sender_address.as_deref(), Some("a@example.org"));
+                assert_eq!(header.message_id, Some(format!("<{uid}@example.org>")));
+                assert_eq!(
+                    header.signals.list_id.as_deref(),
+                    Some("<list.example.org>")
+                );
+                assert_eq!(header.signals.sender_auth, crate::SenderAuth::Pass);
+            }
         }
     }
 
