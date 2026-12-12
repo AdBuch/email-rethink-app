@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "ch.emailrethink.android"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "ch.emailrethink.android"
         minSdk = 29

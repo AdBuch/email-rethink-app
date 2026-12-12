@@ -41,7 +41,7 @@ kotlin {
 
 android {
     namespace = "ch.emailrethink.store"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig { minSdk = 29 }
 }
 
