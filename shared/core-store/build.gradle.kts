@@ -20,20 +20,20 @@ kotlin {
         commonMain.dependencies {
             api(project(":shared:core-transport"))
             api(project(":shared:core-classify"))
-            implementation("app.cash.sqldelight:runtime:2.0.2")
+            implementation("app.cash.sqldelight:runtime:2.4.1")
         }
         androidMain.dependencies {
-            implementation("app.cash.sqldelight:android-driver:2.0.2")
+            implementation("app.cash.sqldelight:android-driver:2.4.1")
             implementation("net.zetetic:sqlcipher-android:4.6.1@aar")
             implementation("androidx.sqlite:sqlite:2.4.0")
         }
         iosMain.dependencies {
-            implementation("app.cash.sqldelight:native-driver:2.0.2")
+            implementation("app.cash.sqldelight:native-driver:2.4.1")
         }
         val androidUnitTest by getting {
             dependencies {
                 implementation(kotlin("test"))
-                implementation("app.cash.sqldelight:sqlite-driver:2.0.2")
+                implementation("app.cash.sqldelight:sqlite-driver:2.4.1")
             }
         }
     }
@@ -49,8 +49,11 @@ sqldelight {
     databases {
         create("MailDatabase") {
             packageName.set("ch.emailrethink.store.db")
+            // Prüft sämtliche Migrationen 1–5 gegen die ursprüngliche Schema-Datenbank.
+            schemaOutputDirectory.set(file("src/commonMain/sqldelight/databases"))
+            verifyMigrations.set(true)
             // Upserts (ON CONFLICT … DO UPDATE) brauchen mindestens den Dialekt 3.24.
-            dialect("app.cash.sqldelight:sqlite-3-38-dialect:2.0.2")
+            dialect("app.cash.sqldelight:sqlite-3-38-dialect:2.4.1")
         }
     }
     // Auf iOS wird SQLCipher von der App gelinkt, nicht die unverschlüsselte System-SQLite.

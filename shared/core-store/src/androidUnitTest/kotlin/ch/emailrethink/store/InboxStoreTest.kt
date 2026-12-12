@@ -206,22 +206,36 @@ class InboxStoreTest {
     }
 
     @Test
-    fun migrationVonVersionEinsErhaeltNachrichtenUndLegtCacheAn() {
-        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
-        // Old schema contained no header-signal columns or cache.
-        driver.execute(null, "CREATE TABLE message (id TEXT NOT NULL PRIMARY KEY, subject TEXT, sender TEXT, sender_address TEXT, message_id_header TEXT)", 0)
-        driver.execute(null, "INSERT INTO message (id) VALUES ('alt')", 0)
-        MailDatabase.Schema.migrate(driver, 1L, MailDatabase.Schema.version)
-        val database = MailDatabase(driver)
+    fun migrationVonJederVersionErhaeltEchteNachrichtenUndInhalte() {
+        val baseline = java.io.File("src/commonMain/sqldelight/databases/1.db")
         assertEquals(6L, MailDatabase.Schema.version)
-        val original = driver.executeQuery(null, "SELECT id, attachment_names FROM message", { cursor ->
-            check(cursor.next().value)
-            QueryResult.Value(cursor.getString(0) to cursor.getString(1))
-        }, 0).value
-        assertEquals("alt" to "", original)
-        database.mailQueries.upsertClassification("alt", "IMPORTANT", "Grund", null, 1L, 1L)
-        assertEquals("Grund", database.mailQueries.selectClassification("alt").executeAsOne().reason)
-        driver.close()
+        for (oldVersion in 1L until MailDatabase.Schema.version) {
+            val file = java.io.File.createTempFile("mail-migration-", ".db")
+            baseline.copyTo(file, overwrite = true)
+            val driver = JdbcSqliteDriver("jdbc:sqlite:${file.absolutePath}")
+            try {
+                driver.execute(null, "INSERT INTO account(id,email,transport_kind) VALUES ('alt','alt@example.org','imap')", 0)
+                driver.execute(null, "INSERT INTO folder(id,account_id,remote_name,display_name,uid_validity) VALUES ('alt:INBOX','alt','INBOX','Posteingang',7)", 0)
+                driver.execute(null, "INSERT INTO message(id,folder_id,remote_uid,subject) VALUES ('alt:INBOX:7:1','alt:INBOX',1,'Alt')", 0)
+                driver.execute(null, "INSERT INTO message_body(message_id,text_content,fetched_at) VALUES ('alt:INBOX:7:1','Text',1)", 0)
+                if (oldVersion > 1) MailDatabase.Schema.migrate(driver, 1L, oldVersion)
+                MailDatabase.Schema.migrate(driver, oldVersion, MailDatabase.Schema.version)
+                val store = InboxStore(MailDatabase(driver), driver)
+                val entry = store.inbox("alt", 50).single()
+                assertEquals("Alt", entry.subject)
+                assertEquals(7L, entry.uidValidity)
+                assertEquals("Text", store.body(entry.id)?.text)
+                assertEquals(false, entry.signals.headerUnreadable)
+                assertEquals(emptyList(), store.knownBodyStructures("alt")?.entries)
+                assertEquals(MailCategory.IMPORTANT,
+                    store.getOrClassify(entry.id, 5) { _, _ ->
+                        MailClassification(MailCategory.IMPORTANT, "Neu", onPole = true)
+                    }?.category)
+            } finally {
+                driver.close()
+                file.delete()
+            }
+        }
     }
 
     @Test
