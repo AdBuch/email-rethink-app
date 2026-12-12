@@ -428,6 +428,10 @@ fun InboxScreen(
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (entry.seen) FontWeight.Normal else FontWeight.Bold,
                                 style = MaterialTheme.typography.titleMedium)
+                            if (classification.category == MailCategory.UNREADABLE) {
+                                Text(classification.reason, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }

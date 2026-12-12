@@ -24,7 +24,7 @@ object MailNotifier {
     private const val CHANNEL_CODES = "codes"
 
     fun notifyFresh(context: Context, fresh: List<Pair<InboxEntry, MailClassification>>) {
-        val relevant = fresh.filter { (_, classification) -> classification.onPole }
+        val relevant = fresh.filter { (entry, classification) -> !entry.signals.headerUnreadable && classification.notificationEligible }
         if (relevant.isEmpty() || !allowed(context)) return
         ensureChannels(context)
         val manager = NotificationManagerCompat.from(context)

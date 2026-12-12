@@ -1,0 +1,7 @@
+ALTER TABLE message ADD COLUMN header_unreadable INTEGER NOT NULL DEFAULT 0;
+-- Recognise the exact placeholder created by R1 before the explicit state existed.
+UPDATE message SET header_unreadable = 1, body_structure_state = 'Unavailable'
+WHERE subject = 'Nachricht nicht lesbar' AND sender IS NULL AND sender_address IS NULL
+  AND message_id_header IS NULL AND sender_auth = 'Unknown'
+  AND list_unsubscribe IS NULL AND list_id IS NULL AND precedence IS NULL
+  AND auto_submitted IS NULL AND attachment_names = '';

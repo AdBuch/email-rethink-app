@@ -54,6 +54,7 @@ class RustMailTransport : MailTransport {
                             it.signals.listUnsubscribe, it.signals.listId, it.signals.precedence,
                             it.signals.autoSubmitted, it.signals.attachmentNames,
                             SenderAuth.entries.first { auth -> auth.name.equals(it.signals.senderAuth.name, ignoreCase = true) },
+                            it.signals.headerUnreadable,
                         ),
                         bodyStructureState = BodyStructureState.entries.first { state -> state.name.equals(it.bodyStructureState.name, ignoreCase = true) },
                     )

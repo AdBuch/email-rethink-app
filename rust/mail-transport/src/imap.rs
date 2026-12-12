@@ -559,7 +559,10 @@ fn read_headers(fetched: &[Fetch], host: &str) -> Vec<(MailHeader, bool)> {
                             .unwrap_or(0),
                         message_id: None,
                         seen: fetch.flags().any(|flag| matches!(flag, Flag::Seen)),
-                        signals: HeaderSignals::default(),
+                        signals: HeaderSignals {
+                            header_unreadable: true,
+                            ..Default::default()
+                        },
                         body_structure_state: BodyStructureState::Unavailable,
                     },
                     false,
@@ -643,6 +646,7 @@ fn header_signals(fetch: &Fetch, host: &str, sender: Option<&str>) -> HeaderSign
         auto_submitted: field("auto-submitted"),
         attachment_names,
         sender_auth: crate::sender_auth::evaluate(host, fetch.header().unwrap_or_default(), sender),
+        header_unreadable: false,
     }
 }
 
@@ -809,7 +813,13 @@ mod tests {
                 assert_eq!(header.sender_name, None);
                 assert_eq!(header.sender_address, None);
                 assert_eq!(header.message_id, None);
-                assert_eq!(header.signals, HeaderSignals::default());
+                assert_eq!(
+                    header.signals,
+                    HeaderSignals {
+                        header_unreadable: true,
+                        ..Default::default()
+                    }
+                );
             } else {
                 assert!(*readable);
                 assert_eq!(header.subject, Some(format!("Betreff {uid}")));

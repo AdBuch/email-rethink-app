@@ -50,6 +50,7 @@ pub struct HeaderSignals {
     pub auto_submitted: Option<String>,
     pub attachment_names: Vec<String>,
     pub sender_auth: SenderAuth,
+    pub header_unreadable: bool,
 }
 
 /// Cache status of optional attachment metadata. Unavailable includes UIDs

@@ -19,6 +19,7 @@ data class HeaderSignals(
     val autoSubmitted: String? = null,
     val attachmentNames: List<String> = emptyList(),
     val senderAuth: SenderAuth = SenderAuth.Unknown,
+    val headerUnreadable: Boolean = false,
 )
 
 data class MailHeader(

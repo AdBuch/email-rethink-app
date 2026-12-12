@@ -12,6 +12,7 @@ enum class MailCategory(val label: String, val section: String, val hint: String
     CODE("Code", "Codes", "Authentifizierung"),
     NEWSLETTER("Newsletter", "Kiosk", "Ausgabe"),
     SYSTEM("Systemmail", "Status", "Anzeigetafel"),
+    UNREADABLE("Nicht lesbar", "Status", "Nachricht nicht lesbar"),
 }
 
 data class MailClassification(
@@ -19,7 +20,9 @@ data class MailClassification(
     val reason: String,
     val extractedCode: String? = null,
     val onPole: Boolean,
-)
+) {
+    val notificationEligible: Boolean get() = onPole && category != MailCategory.UNREADABLE
+}
 
 enum class MailboxSection(val title: String, val category: MailCategory? = null) {
     POLE("Pole Position"),
@@ -33,7 +36,7 @@ enum class MailboxSection(val title: String, val category: MailCategory? = null)
     SYSTEM("Status", MailCategory.SYSTEM);
 
     fun includes(classification: MailClassification): Boolean = when (this) {
-        POLE -> classification.onPole
+        POLE -> classification.notificationEligible
         ALL -> true
         else -> classification.category == category
     }

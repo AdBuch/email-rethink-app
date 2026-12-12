@@ -1,0 +1,20 @@
+# rules_version=5
+# id	sender	subject	body	list-unsubscribe	list-id	precedence	auto-submitted	attachments	category	on-pole	code	sender-auth\theader-unreadable
+gmail-code	noreply@gmail.example	Ihr Bestätigungscode	Ihr Bestätigungscode lautet 482913.\n\n© 2026 Google LLC						Code	true	482913	Pass	false
+gmx-code	noreply@gmx.example	GMX Sicherheitscode	Code: 739204\nPostfach 1180, 56401 Montabaur						Code	false	739204	Unknown	false
+firma-code	konto@example.org	Ihr Code bei Muster GmbH lautet 482913							Code	false	482913	Unknown	false
+newsletter	news@example.org	Wochenrückblick	Neue Ausgabe	<mailto:leave@example.org>					Newsletter	false	-	Unknown	false
+rechnung	rechnung@example.org	Rechnung Dezember	Betrag: CHF 59.90					rechnung.pdf	Rechnung	false	-	Unknown	false
+vertrag	service@example.org	Vertragsbestätigung	Laufzeit: 12 Monate						Vertrag	false	-	Unknown	false
+ticket	info@example.org	Ihre Buchung	Gute Reise					boarding-pass.pkpass	Ticket	true	-	Unknown	false
+systemmail	noreply@example.org	Build fehlgeschlagen	Bitte prüfen				auto-generated		Systemmail	false	-	Unknown	false
+system-sicherheit	noreply@example.org	Sicherheitswarnung: neuer Login					auto-generated		Systemmail	false	-	Unknown	false
+mailingliste	eltern@example.org	Schulfest am Samstag	Wer bringt Kuchen?		<eltern.schule.example>				Wichtig	true	-	Unknown	false
+persoenlich	anna@example.org	Weekend planen?	Hast du Lust wandern zu gehen?						Wichtig	true	-	Unknown	false
+spoofed-code	noreply@gmail.example	Ihr Bestätigungscode	Ihr Bestätigungscode lautet 482913.\n\n© 2026 Google LLC						Code	false	482913	Fail	false
+verified-security	noreply@example.org	Sicherheitswarnung: neuer Login					auto-generated		Systemmail	true	-	Pass	false
+gmail-dkim-identity-code	a@example.org	Ihr Code lautet 482913							Code	true	482913	Pass	false
+gmail-dkim-identity-fremde-domain	a@example.org	Ihr Code lautet 482913							Code	false	482913	Unknown	false
+gmail-dkim-identity-rechnung	a@example.org	Rechnung Dezember						rechnung.pdf	Rechnung	true	-	Pass	false
+unlesbarer-header		Nachricht nicht lesbar	Ihr Code lautet 123456						Nicht lesbar	false	-	Unknown	true
+normaler-betreff	a@example.org	Nachricht nicht lesbar							Wichtig	true	-	Unknown	false

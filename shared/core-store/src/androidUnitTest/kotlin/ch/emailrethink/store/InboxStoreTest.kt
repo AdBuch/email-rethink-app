@@ -96,6 +96,24 @@ class InboxStoreTest {
     }
 
     @Test
+    fun nichtLesbarerHeaderVerwirftKlassifikationscacheUndBleibtGespeichert() {
+        val store = newStore()
+        val normal = header(1, "Nachricht nicht lesbar")
+        store.applySnapshot(account.id, snapshot(7, normal))
+        val id = store.inbox(account.id, 50).single().id
+        fun classify() = store.getOrClassify(id, 5) { entry, _ ->
+            if (entry.signals.headerUnreadable) MailClassification(MailCategory.UNREADABLE, "Kopfzeilen", onPole = false)
+            else MailClassification(MailCategory.IMPORTANT, "Normal", onPole = true)
+        }
+        assertEquals(true, classify()?.onPole)
+        store.applySnapshot(account.id, snapshot(7, normal.copy(signals = HeaderSignals(headerUnreadable = true))))
+        assertEquals(true, store.inbox(account.id, 50).single().signals.headerUnreadable)
+        assertEquals(MailCategory.UNREADABLE, classify()?.category)
+        assertEquals(false, classify()?.onPole)
+        store.close()
+    }
+
+    @Test
     fun wiederholterAbrufAktualisiertUndBehaeltInhalte() {
         val store = newStore()
         store.applySnapshot(account.id, snapshot(7, header(1, "eins"), header(2, "zwei")))
@@ -191,11 +209,11 @@ class InboxStoreTest {
     fun migrationVonVersionEinsErhaeltNachrichtenUndLegtCacheAn() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         // Old schema contained no header-signal columns or cache.
-        driver.execute(null, "CREATE TABLE message (id TEXT NOT NULL PRIMARY KEY)", 0)
+        driver.execute(null, "CREATE TABLE message (id TEXT NOT NULL PRIMARY KEY, subject TEXT, sender TEXT, sender_address TEXT, message_id_header TEXT)", 0)
         driver.execute(null, "INSERT INTO message (id) VALUES ('alt')", 0)
         MailDatabase.Schema.migrate(driver, 1L, MailDatabase.Schema.version)
         val database = MailDatabase(driver)
-        assertEquals(5L, MailDatabase.Schema.version)
+        assertEquals(6L, MailDatabase.Schema.version)
         val original = driver.executeQuery(null, "SELECT id, attachment_names FROM message", { cursor ->
             check(cursor.next().value)
             QueryResult.Value(cursor.getString(0) to cursor.getString(1))

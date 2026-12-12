@@ -187,7 +187,10 @@ private class DesktopWindow(private val demoEnabled: Boolean) : JFrame("Email Re
                 val meta = JPanel(BorderLayout()).apply {
                     isOpaque = false
                     add(plainLabel(listOfNotNull(value.header.senderName, value.header.senderAddress).joinToString(" · ").ifBlank { "Unbekannt" }), BorderLayout.CENTER)
-                    add(JLabel(value.classification.category.label).apply { foreground = accent }, BorderLayout.EAST)
+                    add(JLabel(value.classification.category.label).apply {
+                        foreground = accent
+                        if (value.classification.category == MailCategory.UNREADABLE) toolTipText = value.classification.reason
+                    }, BorderLayout.EAST)
                 }
                 add(meta, BorderLayout.NORTH)
                 add(plainLabel(value.header.subject ?: "(kein Betreff)").apply {

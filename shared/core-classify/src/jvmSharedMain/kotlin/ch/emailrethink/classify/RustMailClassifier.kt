@@ -14,8 +14,9 @@ fun classifyMail(sender: String?, subject: String?, body: MailBody?, signals: He
     val result = try { rustClassifyMessage(sender, subject, body?.text?.take(250_000), RustHeaderSignals(
         signals.listUnsubscribe, signals.listId, signals.precedence, signals.autoSubmitted, signals.attachmentNames,
         ch.emailrethink.transport.rust.SenderAuth.valueOf(signals.senderAuth.name.uppercase()),
+        signals.headerUnreadable,
     )) } catch (_: ch.emailrethink.transport.rust.InternalException) {
-        return MailClassification(MailCategory.IMPORTANT, "Nachricht nicht lesbar", onPole = false)
+        return MailClassification(MailCategory.UNREADABLE, "Nachricht nicht lesbar", onPole = false)
     }
     return MailClassification(
         when (result.category) {
@@ -26,6 +27,7 @@ fun classifyMail(sender: String?, subject: String?, body: MailBody?, signals: He
             Category.AUTH_CODE -> MailCategory.CODE
             Category.NEWSLETTER -> MailCategory.NEWSLETTER
             Category.SYSTEM -> MailCategory.SYSTEM
+            Category.UNREADABLE -> MailCategory.UNREADABLE
         },
         result.reason,
         result.extractedCode,
