@@ -1,16 +1,16 @@
 # Email-Rethink – Implementierungsstand
 
-Stand 11.12.2026 · Entwicklungsversion nach Phase-0-PR #1, Desktop/Android PR #2,
-Hintergrund-Sync PR #3, IMAP IDLE und Security-Hardening (Branch feature/security-hardening).
+Stand 12.12.2026 · Entwicklungsversion nach Phase-0-PR #1, Desktop/Android PR #2,
+Hintergrund-Sync PR #3, IMAP IDLE, Security-Hardening (PR #6) und Security-Follow-ups (R1–R3).
 
 ## Implementiert
 
 | Bereich | Stand |
 | --- | --- |
-| Rust/UniFFI | Implizites IMAPS, TLS-/Hostname-Prüfung, UID/UIDVALIDITY, Header-FETCH inkl. Authentication-Results, separat begrenzte BODYSTRUCTURE und Klassifizierungssignalen, begrenzter Body-Abruf; GreenMail-Integrationstests. |
-| Klassifizierung | Regelversion 3, gemeinsame typisierte Kategorien und Pole Position, Code-Erkennung, ausgewählte Fakten, Golden-Korpus. |
+| Rust/UniFFI | Implizites IMAPS, TLS-/Hostname-Prüfung, UID/UIDVALIDITY, Header-FETCH inkl. Authentication-Results, Panikisolation pro Header, separat begrenzte BODYSTRUCTURE mit UID-Fallback, Klassifizierungssignale, begrenzter Body-Abruf; GreenMail-Integrationstests. |
+| Klassifizierung | Regelversion 4, gemeinsame typisierte Kategorien und Pole Position, Code-Erkennung, ausgewählte Fakten, Golden-Korpus. |
 | Android | Native Compose-Inbox, manuelle Gmail-/GMX-Vorlagen (Passwort/App-Passwort), verschlüsselte SQLDelight-/SQLCipher-Datenbank mit Keystore und Klassifikationscache, Offline-Inbox, lokale Benachrichtigungen. |
-| Android Sync | WorkManager (15-Minuten-Intervall, vom Betriebssystem zeitlich disponiert) und optionaler Live-Modus über IMAP IDLE (Snapshot und IDLE auf derselben Verbindung) mit specialUse, Netzüberwachung, Backoff und Status; direkter Mailserver-Zugriff. |
+| Android Sync | WorkManager (15-Minuten-Intervall, vom Betriebssystem zeitlich disponiert) und optionaler Live-Modus über IMAP IDLE (Snapshot und IDLE im Normalfall auf derselben Verbindung; bei BODYSTRUCTURE-Fehler neu verbunden) mit specialUse, Netzüberwachung, Backoff und Status; direkter Mailserver-Zugriff. |
 | Desktop | Swing-Client für Windows/Linux mit derselben Rust-Bibliothek, direkter IMAPS-Lesezugriff, Live-Thread während geöffneter Sitzung, Demo nur mit --demo; native Bibliothek aus der Distribution. Maildaten nur im Arbeitsspeicher. |
 | Builds | Gradle-Wrapper-Validierung, Cargo.lock, cargo-deny, Dependabot, Rust-Checks, GreenMail, Android Debug/Release-Compile, Windows-/Linux-Pakete und JVM-/Store-Tests in CI. |
 
@@ -21,7 +21,7 @@ startet beim Öffnen der App. Das Android-Geräteverhalten ist separat abzunehme
 
 ## Sicherheit
 
-Die Befunde und der Abnahmestand sind im [Sicherheitsreview Dezember 2026](security/SECURITY-REVIEW-2026-12.md) dokumentiert. GMX bleibt bis zur Verifikation der authserv-id auf Unknown. Code-, Rechnungs- und Sicherheitsmail-Hervorhebungen erfordern Pass. Android sperrt weitere Anmeldungen nach einem Authentifizierungsfehler bis zur Passworteingabe. Tests mit echten Konten und Screenshot-/Keystore-Abnahme am Gerät stehen aus.
+Die Befunde und der Abnahmestand sind im [Sicherheitsreview Dezember 2026](security/SECURITY-REVIEW-2026-12.md) dokumentiert. GMX bleibt bis zur Verifikation der authserv-id auf Unknown. Code-, Rechnungs- und Sicherheitsmail-Hervorhebungen erfordern Pass. Gmail-DKIM ohne DMARC akzeptiert neben `header.d` auch die exakt ausgerichtete Domain-Identität `header.i=@From-Domain`. Unlesbare Header bleiben als Platzhalter ohne Signale erhalten. Bei fehlerhaftem BODYSTRUCTURE-Batch werden Anhangsnamen einzeln wiedergewonnen: maximal 50 UID-Abrufe innerhalb des bestehenden Gesamt-Timeouts; fehlerhafte Sitzungen werden vor weiteren Befehlen verworfen. Android sperrt weitere Anmeldungen nach einem Authentifizierungsfehler bis zur Passworteingabe. Tests mit echten Konten und Screenshot-/Keystore-Abnahme am Gerät stehen aus.
 
 ## Noch offen
 
