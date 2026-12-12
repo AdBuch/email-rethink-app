@@ -205,10 +205,7 @@ impl LiveInboxSession {
             return Err(MailError::InvalidInput);
         }
         let (session, snapshot) = imap::with_timeout(options.timeout, async {
-            let mut session = imap::connect(account, password, &options).await?;
-            let snapshot =
-                imap::read_snapshot(&mut session, &options.mailbox, limit, &account.host).await?;
-            Ok((session, snapshot))
+            imap::read_snapshot(account, password, limit, &options).await
         })
         .await?;
         Ok(std::sync::Arc::new(Self {

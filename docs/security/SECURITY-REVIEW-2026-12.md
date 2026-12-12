@@ -1,6 +1,6 @@
 # Sicherheitsreview Dezember 2026
 
-**Stand:** main nach PR #4 (`ec03e37`), 11.12.2026 · **Umfang:** Rust-Kern, Android-App, Desktop-Client, CI.
+**Stand:** Review-Basis main nach PR #4 (`ec03e37`), 11.12.2026; Umsetzungsstatus aktualisiert am 12.12.2026 nach PR #6 und Follow-ups · **Umfang:** Rust-Kern, Android-App, Desktop-Client, CI.
 **Methode:** Code-Lesung entlang eines Bedrohungsmodells. Nichts davon wurde gegen echte Server ausgenutzt; die Befunde sind aus dem Code abgeleitet und sollen mit den genannten Tests belegt bzw. widerlegt werden.
 
 ## Bedrohungsmodell
@@ -88,8 +88,8 @@ Live-Modus: alle ≤ 9 Min. ein Login für den Sync und einer für IDLE. Sync au
 
 | Befund | Umsetzung und Verifikation | Status |
 | --- | --- | --- |
-| S1 | SenderAuth, Gmail-Header-Fixtures, Golden v3, Migration und Cache-Invalidierung | Implementiert; GMX bleibt Unknown bis Header vorliegt |
-| S2 | Unwind, Tiefenlimit 32 im eigenen Traversal und im lokal gepatchten imap-proto; proptest, 2000 MIME-Ebenen in GreenMail | Rust-Tests und GreenMail lokal grün |
+| S1 | SenderAuth, Gmail-Header-Fixtures inkl. DKIM-Identität (R3), Golden v4, Migration und Cache-Invalidierung | Implementiert inkl. R3; GMX bleibt Unknown bis Header vorliegt |
+| S2 | Unwind, Tiefenlimit 32 im eigenen Traversal und im lokal gepatchten imap-proto; proptest, 2000 MIME-Ebenen in GreenMail; R1/R2 | Implementiert inkl. Panikisolation und begrenztem BODYSTRUCTURE-Fallback |
 | S3 | Persistente Anmeldesperre auf Android, einmalige Meldung, Passwortdialog; Desktop stoppt Live und verwirft das Sitzungspasswort; LoginGuardTest | Implementiert; JVM/Android-CI und Geräteabnahme |
 | S4 | Codefreie Benachrichtigungen, geheimer Kanal und echte Domain | Bereits auf main (1bddbf7) |
 | S5 | Gesamte App ohne Recents-Screenshot (API 33+), FLAG_SECURE bei sichtbarer Code-Karte | Implementiert; Geräteabnahme offen |
@@ -98,13 +98,21 @@ Live-Modus: alle ≤ 9 Min. ein Login für den Sync und einer für IDLE. Sync au
 | S8 | EXAMINE für IDLE | GreenMail lokal grün |
 | S9 | Fehlende RFC822.SIZE-Angabe als Protocol-Fehler; Grössenprüfung auch nach Abruf | Rust-Test und GreenMail lokal grün |
 | S10 | HTML-Allowlist über ammonia, Autor-CSS entfernt, auch bereits gespeicherte HTML-Inhalte vor Anzeige bereinigt | Rust-Phishing-Test grün |
-| S11 | Ein authentifizierter Snapshot- und IDLE-Socket je Live-Zyklus; GreenMail-Live-Sitzungstest | GreenMail lokal grün; Geräteabnahme offen |
+| S11 | Ein authentifizierter Snapshot- und IDLE-Socket je normalem Live-Zyklus; R2 verwirft fehlerhafte Sitzungen; GreenMail-Live-Sitzungstests | Implementiert inkl. R2; Geräteabnahme offen |
 | S12 | Prozessweite Keystore-Sperre, auch für Datenbankschlüssel und Reset | Implementiert; Android-Geräteabnahme offen |
+
+### Review-Nachzügler aus PR #6
+
+| Punkt | Umsetzung und Verifikation | Status |
+| --- | --- | --- |
+| R1 | Panik pro FETCH-Header isoliert; Platzhalter behält UID, INTERNALDATE und Seen ohne Signale; Test mit Panik bei mittlerer UID | Implementiert; Unit-Test lokal grün |
+| R2 | Fehlerhafte BODYSTRUCTURE-Sitzung verworfen, neu verbunden und pro UID abgerufen (höchstens 50, gemeinsamer Gesamt-Timeout, UIDVALIDITY geprüft); GreenMail mit tiefer MIME-Mail, Rechnung und anschliessendem IDLE | Implementiert; GreenMail lokal grün |
+| R3 | Gmail-DKIM header.i=@From-Domain zusätzlich zu header.d; Tests für exakte Domain, fremde Identität, DMARC-Vorrang und Golden v4 | Implementiert; Unit- und Golden-Tests lokal grün |
 
 ### Abweichungen und verbleibende Abnahme
 
-- S1: Unknown sperrt sensible Hervorhebungen genauso wie Fail (Auftrag für diesen Branch). Ein nicht passender oberster Authentication-Results-Header wird niemals durch einen tieferen ersetzt. GMX-authserv-id bleibt bewusst unkonfiguriert.
-- S2: imap-proto 0.17.0 parst rekursiv vor dem Anwendungscode. Deshalb lokale, lizenzierte Version mit enger Tiefenbegrenzung und separatem BODYSTRUCTURE-Abruf. Bei Parserfehlern können Anhangsnamen fehlen; der Header-Abruf bleibt getrennt.
+- S1: Unknown sperrt sensible Hervorhebungen genauso wie Fail (Auftrag für diesen Branch). Ein nicht passender oberster Authentication-Results-Header wird niemals durch einen tieferen ersetzt. Gmail-DKIM akzeptiert mit R3 auch die exakt ausgerichtete Domain-Identität header.i=@From-Domain. DMARC hat Vorrang. GMX-authserv-id bleibt bewusst unkonfiguriert.
+- S2: imap-proto 0.17.0 parst rekursiv vor dem Anwendungscode. Deshalb lokale, lizenzierte Version mit enger Tiefenbegrenzung und separatem BODYSTRUCTURE-Abruf. R1 erhält bei Header-Paniken einen signalfreien Platzhalter. R2 isoliert fehlerhafte BODYSTRUCTUREs per UID und verwirft jede fehlerhafte Sitzung; nur betroffene bzw. wegen der 50er-Grenze nicht erneut abgefragte Nachrichten können ihre Anhangsnamen verlieren. Der Header-Abruf bleibt getrennt.
 - S6: Demo-Code bleibt für den expliziten Startparameter verfügbar.
 - S7: Gradle-Dependency-Verification (Prüfsummen aller Artefakte) und ein separater Gradle-Vulnerability-Scan bleiben zusätzlich zum beauftragten Wrapper- und Rust-Check offen.
 - S9: Fehlende Grösse führt zum Protocol-Fehler. Auf die partielle Anfrage wird verzichtet, da GreenMail 2.1.3 diese für den bestehenden Multipart-Test nicht zuverlässig beantwortet. Die deklarierte und die tatsächlich geladene Grösse werden begrenzt.

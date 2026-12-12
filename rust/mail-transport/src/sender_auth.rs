@@ -82,7 +82,11 @@ pub(crate) fn evaluate(host: &str, raw: &[u8], from: Option<&str>) -> SenderAuth
         } else if method == "dkim=pass" {
             dkim_pass |= tokens.any(|token| {
                 token.split_once('=').is_some_and(|(key, value)| {
-                    key.eq_ignore_ascii_case("header.d") && value.eq_ignore_ascii_case(domain)
+                    (key.eq_ignore_ascii_case("header.d") && value.eq_ignore_ascii_case(domain))
+                        || (key.eq_ignore_ascii_case("header.i")
+                            && value
+                                .strip_prefix('@')
+                                .is_some_and(|identity| identity.eq_ignore_ascii_case(domain)))
                 })
             });
         }
@@ -97,6 +101,78 @@ pub(crate) fn evaluate(host: &str, raw: &[u8], from: Option<&str>) -> SenderAuth
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gmail_dkim_identity_ohne_dmarc_ist_aligned() {
+        let raw = concat!(
+            "Authentication-Results: mx.google.com; dkim=pass header.i=@example.org ",
+            "header.s=s1 header.b=AbC123; spf=pass ",
+            "(google.com: domain of a@example.org designates 192.0.2.1 as permitted sender) ",
+            "smtp.mailfrom=a@example.org"
+        );
+        let from = Some("a@example.org");
+        let auth = evaluate("imap.gmail.com", raw.as_bytes(), from);
+        assert_eq!(auth, SenderAuth::Pass);
+        assert_eq!(
+            evaluate("imap.gmail.com", raw.as_bytes(), Some("a@EXAMPLE.ORG")),
+            SenderAuth::Pass
+        );
+        assert_eq!(
+            evaluate("imap.gmail.com", raw.as_bytes(), Some("a@other.org")),
+            SenderAuth::Unknown
+        );
+        assert_eq!(
+            evaluate("imap.gmx.net", raw.as_bytes(), from),
+            SenderAuth::Unknown
+        );
+
+        // Exercise the whole classification path, not only the auth enum.
+        let classification = crate::classify::classify_message(
+            from.map(str::to_owned),
+            Some("Ihr Code lautet 482913".to_owned()),
+            None,
+            crate::HeaderSignals {
+                sender_auth: auth,
+                ..Default::default()
+            },
+        );
+        assert_eq!(classification.category, crate::classify::Category::AuthCode);
+        assert!(classification.on_pole);
+        assert_eq!(classification.extracted_code.as_deref(), Some("482913"));
+    }
+
+    #[test]
+    fn dkim_identity_erlaubt_keine_fremde_domain_oder_dmarc_umgehung() {
+        for (clause, expected) in [
+            ("dkim=pass header.i=@evil.org", SenderAuth::Unknown),
+            (
+                "dkim=pass header.i=@example.org.evil.org",
+                SenderAuth::Unknown,
+            ),
+            ("dkim=pass header.i=user@example.org", SenderAuth::Unknown),
+            ("dkim=pass header.i=example.org", SenderAuth::Unknown),
+            ("dkim=fail header.i=@example.org", SenderAuth::Unknown),
+            (
+                "dkim=pass (header.i=@example.org) header.i=@evil.org",
+                SenderAuth::Unknown,
+            ),
+            (
+                "dkim=pass header.i=@example.org; dmarc=fail",
+                SenderAuth::Fail,
+            ),
+            (
+                "dkim=pass header.i=@example.org; dmarc=none",
+                SenderAuth::Unknown,
+            ),
+        ] {
+            let raw = format!("Authentication-Results: mx.google.com; {clause}");
+            assert_eq!(
+                evaluate("imap.gmail.com", raw.as_bytes(), Some("a@example.org")),
+                expected,
+                "{clause}"
+            );
+        }
+    }
+
     #[test]
     fn only_top_provider_header_is_trusted() {
         let from = Some("a@example.org");

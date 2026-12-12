@@ -453,7 +453,7 @@ pub fn classify(input: &MailInput) -> Classification {
 /// Increment whenever classification rules or their output change.
 #[uniffi::export]
 pub fn classification_rules_version() -> u32 {
-    3
+    4
 }
 
 /// Stable UniFFI projection of the shared classification rules.

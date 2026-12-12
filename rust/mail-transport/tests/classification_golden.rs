@@ -4,7 +4,7 @@ use mail_transport::{
 };
 
 // Update the version and create a new versioned fixture whenever rules change.
-const GOLDEN: &str = include_str!("fixtures/classification-v3.tsv");
+const GOLDEN: &str = include_str!("fixtures/classification-v4.tsv");
 
 #[test]
 fn klassifizierung_golden_korpus() {

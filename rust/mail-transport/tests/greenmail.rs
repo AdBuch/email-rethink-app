@@ -650,3 +650,137 @@ async fn live_snapshot_und_idle_nutzen_dieselbe_sitzung() {
         Err(MailError::InvalidInput)
     );
 }
+
+#[tokio::test]
+async fn bodystructure_batchfehler_isoliert_uid_und_idle_bleibt_funktionsfaehig() {
+    use futures_util::TryStreamExt;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let user = "bodyfallback";
+    let invoice = concat!(
+        "From: Shop <shop@example.org>\r\nTo: test@example.org\r\nSubject: Rechnung\r\n",
+        "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=beleg\r\n\r\n",
+        "--beleg\r\nContent-Type: text/plain\r\n\r\nRechnung\r\n",
+        "--beleg\r\nContent-Type: application/pdf; name=rechnung.pdf\r\n",
+        "Content-Disposition: attachment; filename=rechnung.pdf\r\n\r\nPDF\r\n",
+        "--beleg--\r\n"
+    );
+    append(user, "INBOX", invoice).await;
+    // Above the parser's 32-level bound, but small enough for GreenMail to
+    // build and return the actual BODYSTRUCTURE. Newest UID fails first.
+    let mut deep = String::from(
+        "From: a@example.org\r\nTo: test@example.org\r\nSubject: Tief\r\nMIME-Version: 1.0\r\n",
+    );
+    for n in 0..48 {
+        deep.push_str(&format!(
+            "Content-Type: multipart/mixed; boundary=b{n}\r\n\r\n--b{n}\r\n"
+        ));
+    }
+    deep.push_str("Content-Type: text/plain\r\n\r\nHallo\r\n");
+    for n in (0..48).rev() {
+        deep.push_str(&format!("--b{n}--\r\n"));
+    }
+    append(user, "INBOX", &deep).await;
+
+    // Prove the fixture exercises the actual batch-error path (not just a
+    // successful FETCH with an empty structure).
+    let mut raw = open_session(
+        &account("localhost", imaps_port(), user),
+        TEST_PASSWORD,
+        trusted("INBOX"),
+    )
+    .await
+    .unwrap();
+    raw.examine("INBOX").await.unwrap();
+    let batch_failed = timeout(Duration::from_secs(10), async {
+        match raw.uid_fetch("1:*", "(UID BODYSTRUCTURE)").await {
+            Ok(stream) => stream.try_collect::<Vec<_>>().await.is_err(),
+            Err(_) => true,
+        }
+    })
+    .await
+    .expect("Batch muss antworten");
+    assert!(
+        batch_failed,
+        "Die tiefe Nachricht muss den Parserfehler auslösen"
+    );
+    drop(raw);
+
+    // A transparent TCP relay counts every opened TLS connection, without
+    // inspecting traffic. A failed batch AND failed individual UID require
+    // distinct replacement sockets before the good invoice and subsequent IDLE.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connects = Arc::new(AtomicUsize::new(0));
+    let counter = connects.clone();
+    let relay = tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut server = TcpStream::connect(("127.0.0.1", imaps_port()))
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+            });
+        }
+    });
+
+    let live = mail_transport::testing::open_live_inbox_with(
+        &account("localhost", port, user),
+        TEST_PASSWORD,
+        50,
+        trusted("INBOX"),
+    )
+    .await
+    .expect("Fallback muss einen vollständigen Header-Snapshot liefern");
+    let snapshot = live.snapshot();
+    assert_eq!(snapshot.headers.len(), 2);
+    assert_eq!(snapshot.headers[0].subject.as_deref(), Some("Tief"));
+    assert!(snapshot.headers[0].signals.attachment_names.is_empty());
+    assert_eq!(snapshot.headers[1].subject.as_deref(), Some("Rechnung"));
+    assert_eq!(
+        snapshot.headers[1].signals.attachment_names,
+        ["rechnung.pdf"]
+    );
+    assert_eq!(connects.load(Ordering::SeqCst), 3);
+
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let task = tokio::spawn(async move {
+        mail_transport::testing::wait_live_with(&live, 10, || {
+            let _ = ready_tx.send(());
+        })
+        .await
+    });
+    timeout(Duration::from_secs(10), ready_rx)
+        .await
+        .expect("IDLE bereit")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !task.is_finished(),
+        "IDLE muss auf eine neue Änderung warten"
+    );
+    append(
+        user,
+        "INBOX",
+        &plain_message("Neu nach Fallback", "b@example.org", "Neu"),
+    )
+    .await;
+    assert_eq!(
+        timeout(Duration::from_secs(5), task)
+            .await
+            .expect("IDLE meldet Änderung")
+            .unwrap()
+            .unwrap(),
+        IdleOutcome::Changed
+    );
+    assert_eq!(
+        connects.load(Ordering::SeqCst),
+        3,
+        "IDLE nutzt die neue saubere Sitzung"
+    );
+    relay.abort();
+}
