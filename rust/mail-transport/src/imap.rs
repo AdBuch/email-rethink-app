@@ -17,6 +17,10 @@ use tokio_rustls::{client::TlsStream, rustls::pki_types::ServerName};
 
 pub(crate) type ImapSession = Session<TlsStream<TcpStream>>;
 
+// App-Inbox-Limit: even callers requesting more than 50 headers must not
+// cause an unbounded sequence of reconnects and BODYSTRUCTURE requests.
+const MAX_FALLBACK_UIDS: usize = 50;
+const BODYSTRUCTURE_QUERY: &str = "(UID BODYSTRUCTURE)";
 const HEADER_QUERY: &str = "(UID FLAGS INTERNALDATE ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS)])";
 
 /// Interne Stellschrauben. Die Apps verwenden immer [`Options::production`].
@@ -122,11 +126,10 @@ pub(crate) async fn fetch_inbox(
         return Err(MailError::InvalidInput);
     }
     with_timeout(options.timeout, async {
-        let mut session = connect(account, password, options).await?;
-        let result = read_snapshot(&mut session, &options.mailbox, limit, &account.host).await;
+        let (mut session, snapshot) = read_snapshot(account, password, limit, options).await?;
         // Ein fehlgeschlagenes LOGOUT darf bereits geladene Daten nicht verwerfen.
         let _ = session.logout().await;
-        result
+        Ok(snapshot)
     })
     .await
 }
@@ -267,12 +270,16 @@ pub(crate) async fn fetch_body(
     .await
 }
 
+/// Owns the authenticated session so a failed FETCH can never leave a
+/// possibly desynchronised parser/socket in the caller's hands. Both callers
+/// wrap this whole operation (including every reconnect) in one timeout.
 pub(crate) async fn read_snapshot(
-    session: &mut ImapSession,
-    mailbox_name: &str,
+    account: &ImapAccount,
+    password: &str,
     limit: u32,
-    host: &str,
-) -> Result<InboxSnapshot, MailError> {
+    options: &Options,
+) -> Result<(ImapSession, InboxSnapshot), MailError> {
+    let mut session = connect(account, password, options).await?;
     let folders = {
         let names = session.list(Some(""), Some("*")).await.map_err(map_imap)?;
         names
@@ -282,13 +289,15 @@ pub(crate) async fn read_snapshot(
             .map_err(map_imap)?
     };
 
-    let mailbox = session.examine(mailbox_name).await.map_err(map_imap)?;
+    let mailbox = session.examine(&options.mailbox).await.map_err(map_imap)?;
     let uid_validity = mailbox.uid_validity.ok_or(MailError::Protocol)?;
     while session.unsolicited_responses.try_recv().is_ok() {}
 
     let mut headers = Vec::new();
     if mailbox.exists > 0 {
-        if let Some((lowest, highest)) = newest_uid_range(session, mailbox.exists, limit).await? {
+        if let Some((lowest, highest)) =
+            newest_uid_range(&mut session, mailbox.exists, limit).await?
+        {
             let fetched = {
                 let stream = session
                     .uid_fetch(format!("{lowest}:{highest}"), HEADER_QUERY)
@@ -296,31 +305,52 @@ pub(crate) async fn read_snapshot(
                     .map_err(map_imap)?;
                 stream.try_collect::<Vec<_>>().await.map_err(map_imap)?
             };
-            let mut parsed_headers = read_headers(&fetched, host);
-            // A malformed BODYSTRUCTURE must not discard the successfully fetched headers.
-            if let Ok(stream) = session
-                .uid_fetch(format!("{lowest}:{highest}"), "(UID BODYSTRUCTURE)")
-                .await
-            {
-                if let Ok(structures) = stream.try_collect::<Vec<_>>().await {
-                    for (header, readable) in &mut parsed_headers {
-                        if !*readable {
-                            continue;
+            let mut parsed_headers = read_headers(&fetched, &account.host);
+            parsed_headers.sort_by_key(|(header, _)| std::cmp::Reverse(header.uid));
+            parsed_headers.truncate(limit as usize);
+            let uids = parsed_headers
+                .iter()
+                .filter(|(_, readable)| *readable)
+                .map(|(header, _)| header.uid.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+
+            if !uids.is_empty() {
+                match fetch_structures(&mut session, &uids).await {
+                    Ok(structures) => {
+                        for (header, readable) in &mut parsed_headers {
+                            if *readable {
+                                apply_attachment_names(header, &structures);
+                            }
                         }
-                        if let Some(structure) = structures
-                            .iter()
-                            .find(|fetch| fetch.uid == Some(header.uid))
-                            .and_then(Fetch::bodystructure)
+                    }
+                    Err(_) => {
+                        // An error may leave unread bytes in the parser. Drop
+                        // immediately (no LOGOUT or further commands on it).
+                        drop(session);
+                        session =
+                            reconnect_selected(account, password, options, uid_validity).await?;
+                        for (header, _) in parsed_headers
+                            .iter_mut()
+                            .filter(|(_, readable)| *readable)
+                            .take(MAX_FALLBACK_UIDS)
                         {
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                collect_attachment_names(
-                                    structure,
-                                    &mut header.signals.attachment_names,
-                                    0,
-                                );
-                            }));
-                            header.signals.attachment_names.sort_unstable();
-                            header.signals.attachment_names.dedup();
+                            match fetch_structures(&mut session, &header.uid.to_string()).await {
+                                Ok(structures) => apply_attachment_names(header, &structures),
+                                Err(_) => {
+                                    // Only this message loses its attachment names.
+                                    // Even after the final failed UID, IDLE needs a
+                                    // freshly selected, known-good connection.
+                                    drop(session);
+                                    session = reconnect_selected(
+                                        account,
+                                        password,
+                                        options,
+                                        uid_validity,
+                                    )
+                                    .await?;
+                                }
+                            }
                         }
                     }
                 }
@@ -329,16 +359,59 @@ pub(crate) async fn read_snapshot(
                 .into_iter()
                 .map(|(header, _)| header)
                 .collect();
-            headers.sort_by_key(|a| std::cmp::Reverse(a.uid));
-            headers.truncate(limit as usize);
         }
     }
 
-    Ok(InboxSnapshot {
-        uid_validity,
-        folders,
-        headers,
-    })
+    Ok((
+        session,
+        InboxSnapshot {
+            uid_validity,
+            folders,
+            headers,
+        },
+    ))
+}
+
+async fn reconnect_selected(
+    account: &ImapAccount,
+    password: &str,
+    options: &Options,
+    expected_uid_validity: u32,
+) -> Result<ImapSession, MailError> {
+    let mut session = connect(account, password, options).await?;
+    let mailbox = session.examine(&options.mailbox).await.map_err(map_imap)?;
+    if mailbox.uid_validity != Some(expected_uid_validity) {
+        // Never associate old headers with new UIDs after a mailbox reset.
+        return Err(MailError::UidValidityChanged);
+    }
+    Ok(session)
+}
+
+async fn fetch_structures(session: &mut ImapSession, uids: &str) -> Result<Vec<Fetch>, MailError> {
+    let stream = session
+        .uid_fetch(uids, BODYSTRUCTURE_QUERY)
+        .await
+        .map_err(map_imap)?;
+    stream.try_collect::<Vec<_>>().await.map_err(map_imap)
+}
+
+fn apply_attachment_names(header: &mut MailHeader, structures: &[Fetch]) {
+    if let Some(structure) = structures
+        .iter()
+        .find(|fetch| fetch.uid == Some(header.uid))
+        .and_then(Fetch::bodystructure)
+    {
+        // Do not expose a partial result if decoding an attachment panics.
+        if let Ok(mut names) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut names = Vec::new();
+            collect_attachment_names(structure, &mut names, 0);
+            names
+        })) {
+            names.sort_unstable();
+            names.dedup();
+            header.signals.attachment_names = names;
+        }
+    }
 }
 
 /// Ermittelt den UID-Bereich der neuesten `limit` Nachrichten.
