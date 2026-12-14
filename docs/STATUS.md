@@ -47,9 +47,7 @@ Die Befunde und der Abnahmestand sind im [Sicherheitsreview Dezember 2026](secur
 
 ## Nächste Bauabschnitte
 
-1. Gmail-OAuth mit einem dedizierten Google-Cloud-Projekt vorbereiten und end-to-end testen.
-2. iOS-CI-Job auf macOS mit Simulator-Smoke-Test und verschlüsseltem Speicher.
-3. Geräte- und Provider-Abnahme des Live-Modus, danach SMTP und weitere MVP-Aktionen.
+Die verbindliche Reihenfolge steht in der [Roadmap](ROADMAP.md).
 
 ## Abnahme des Live-Modus
 
