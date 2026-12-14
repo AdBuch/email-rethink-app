@@ -1,0 +1,3 @@
+ALTER TABLE message ADD COLUMN body_structure_state TEXT NOT NULL DEFAULT 'Pending';
+-- Existing non-empty results are usable; empty results were ambiguous before this migration.
+UPDATE message SET body_structure_state = 'Loaded' WHERE attachment_names != '';

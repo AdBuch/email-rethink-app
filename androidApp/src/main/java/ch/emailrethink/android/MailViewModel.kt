@@ -177,8 +177,9 @@ class MailViewModel(application: Application) : AndroidViewModel(application) {
             val account = inbox.account
             val error = try {
                 MailBackend.syncLock.withLock {
+                    val structures = withContext(Dispatchers.IO) { current.knownBodyStructures(account.id) }
                     val snapshot = MailBackend.withLogin(getApplication(), account.id) { password ->
-                        transport.fetchInbox(account.toConfig(), password, INBOX_LIMIT)
+                        transport.fetchInbox(account.toConfig(), password, INBOX_LIMIT, structures)
                     }
                     withContext(Dispatchers.IO) { current.applySnapshot(account.id, snapshot) }
                 }

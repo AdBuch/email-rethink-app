@@ -9,6 +9,7 @@ pub enum Category {
     AuthCode,
     Newsletter,
     System,
+    Unreadable,
 }
 
 impl Category {
@@ -21,6 +22,7 @@ impl Category {
             Category::AuthCode => "Code",
             Category::Newsletter => "Newsletter",
             Category::System => "Systemmail",
+            Category::Unreadable => "Nicht lesbar",
         }
     }
 }
@@ -453,7 +455,7 @@ pub fn classify(input: &MailInput) -> Classification {
 /// Increment whenever classification rules or their output change.
 #[uniffi::export]
 pub fn classification_rules_version() -> u32 {
-    4
+    5
 }
 
 /// Stable UniFFI projection of the shared classification rules.
@@ -472,6 +474,15 @@ pub fn classify_message(
     body_text: Option<String>,
     signals: HeaderSignals,
 ) -> MailClassification {
+    // This is an internal parser state, not a magic subject supplied by a sender.
+    if signals.header_unreadable {
+        return MailClassification {
+            category: Category::Unreadable,
+            on_pole: false,
+            reason: "Kopfzeilen konnten nicht gelesen werden".to_owned(),
+            extracted_code: None,
+        };
+    }
     let input = MailInput {
         sender_address: sender_address.as_deref(),
         subject: subject.as_deref(),

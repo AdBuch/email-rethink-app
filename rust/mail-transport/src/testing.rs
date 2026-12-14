@@ -1,7 +1,9 @@
 //! Nur mit Feature `test-ca`: Zugänge für Integrationstests gegen einen lokalen
 //! Testserver mit eigener Test-CA. App-Builds enthalten dieses Modul nicht.
 
-use crate::{imap, IdleOutcome, ImapAccount, InboxSnapshot, MailBody, MailError};
+use crate::{
+    imap, IdleOutcome, ImapAccount, InboxSnapshot, KnownBodyStructures, MailBody, MailError,
+};
 use std::time::Duration;
 
 /// Angemeldete IMAP-Sitzung über TLS.
@@ -31,7 +33,7 @@ pub async fn fetch_inbox_with(
     limit: u32,
     options: TestOptions,
 ) -> Result<InboxSnapshot, MailError> {
-    imap::fetch_inbox(account, password, limit, &options.into_options()).await
+    imap::fetch_inbox(account, password, limit, None, &options.into_options()).await
 }
 
 pub async fn fetch_body_with(
@@ -84,7 +86,7 @@ pub async fn open_live_inbox_with(
     limit: u32,
     options: TestOptions,
 ) -> Result<std::sync::Arc<crate::LiveInboxSession>, MailError> {
-    crate::LiveInboxSession::open(account, password, limit, options.into_options()).await
+    crate::LiveInboxSession::open(account, password, limit, None, options.into_options()).await
 }
 
 pub async fn wait_live_with(
@@ -93,4 +95,21 @@ pub async fn wait_live_with(
     ready: impl FnOnce(),
 ) -> Result<IdleOutcome, MailError> {
     session.wait_with_hook(seconds, ready).await
+}
+
+pub async fn open_live_inbox_cached_with(
+    account: &ImapAccount,
+    password: &str,
+    limit: u32,
+    known: &KnownBodyStructures,
+    options: TestOptions,
+) -> Result<std::sync::Arc<crate::LiveInboxSession>, MailError> {
+    crate::LiveInboxSession::open(
+        account,
+        password,
+        limit,
+        Some(known),
+        options.into_options(),
+    )
+    .await
 }

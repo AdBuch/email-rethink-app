@@ -3,6 +3,13 @@ yanked = "deny"
 
 [licenses]
 allow = ["CDLA-Permissive-2.0", "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "MPL-2.0", "OpenSSL", "CC0-1.0", "Unlicense", "BSL-1.0"]
+# target-lexicon 0.13.6 kommt nur über uniffi_parse_rs/bindgen.
+# Apache-2.0 ist OSI-anerkannt. Die SPDX LLVM-Ausnahme lockert die
+# Weitergabe-/GPLv2-Kompatibilitätsbedingungen, ohne Nutzungsbeschränkungen
+# hinzuzufügen. Nur diese konkrete Crate freigeben, kein globaler Allow-Eintrag.
+# https://opensource.org/license/apache-2-0
+# https://spdx.org/licenses/LLVM-exception.html
+exceptions = [{ crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] }]
 confidence-threshold = 0.8
 
 [sources]

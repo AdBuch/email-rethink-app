@@ -1,2 +1,4 @@
 [bindings.kotlin]
 package_name = "ch.emailrethink.transport.rust"
+# UniFFI 0.33: minSdk 29 / JVM 17 unterstützen den Java-9+-Cleaner.
+java_8_compatible = false

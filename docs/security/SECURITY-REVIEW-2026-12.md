@@ -1,6 +1,6 @@
 # Sicherheitsreview Dezember 2026
 
-**Stand:** Review-Basis main nach PR #4 (`ec03e37`), 11.12.2026; Umsetzungsstatus aktualisiert am 12.12.2026 nach PR #6 und Follow-ups · **Umfang:** Rust-Kern, Android-App, Desktop-Client, CI.
+**Stand:** Review-Basis main nach PR #4 (`ec03e37`), 11.12.2026; Umsetzungsstatus aktualisiert am 13.12.2026 nach PR #6, PR #19 und F1/F2 · **Umfang:** Rust-Kern, Android-App, Desktop-Client, CI.
 **Methode:** Code-Lesung entlang eines Bedrohungsmodells. Nichts davon wurde gegen echte Server ausgenutzt; die Befunde sind aus dem Code abgeleitet und sollen mit den genannten Tests belegt bzw. widerlegt werden.
 
 ## Bedrohungsmodell
@@ -88,17 +88,17 @@ Live-Modus: alle ≤ 9 Min. ein Login für den Sync und einer für IDLE. Sync au
 
 | Befund | Umsetzung und Verifikation | Status |
 | --- | --- | --- |
-| S1 | SenderAuth, Gmail-Header-Fixtures inkl. DKIM-Identität (R3), Golden v4, Migration und Cache-Invalidierung | Implementiert inkl. R3; GMX bleibt Unknown bis Header vorliegt |
-| S2 | Unwind, Tiefenlimit 32 im eigenen Traversal und im lokal gepatchten imap-proto; proptest, 2000 MIME-Ebenen in GreenMail; R1/R2 | Implementiert inkl. Panikisolation und begrenztem BODYSTRUCTURE-Fallback |
+| S1 | SenderAuth, Gmail-Header-Fixtures inkl. DKIM-Identität (R3), Golden v5, Migration und Cache-Invalidierung | Implementiert inkl. R3; GMX bleibt Unknown bis Header vorliegt |
+| S2 | Unwind, Tiefenlimit 32 im eigenen Traversal und im lokal gepatchten imap-proto; proptest, 2000 MIME-Ebenen in GreenMail; R1/R2 | Implementiert inkl. R1/R2 und F1/F2: begrenztes Budget, UID-Cache, eigener Nicht-lesbar-Zustand |
 | S3 | Persistente Anmeldesperre auf Android, einmalige Meldung, Passwortdialog; Desktop stoppt Live und verwirft das Sitzungspasswort; LoginGuardTest | Implementiert; JVM/Android-CI und Geräteabnahme |
 | S4 | Codefreie Benachrichtigungen, geheimer Kanal und echte Domain | Bereits auf main (1bddbf7) |
 | S5 | Gesamte App ohne Recents-Screenshot (API 33+), FLAG_SECURE bei sichtbarer Code-Karte | Implementiert; Geräteabnahme offen |
 | S6 | Absoluter Bibliothekspfad, JNA-Override und Pfadprüfung, Demo nur mit --demo | Implementiert; Distributions-Smoke-Test in CI |
-| S7 | cargo-deny, Dependabot, Wrapper-Validierung, stillgelegten Workflow entfernt, Image-Digest; verwundbare/zurückgezogene Rust-Pakete aktualisiert | cargo-deny lokal grün; CI-Abnahme |
+| S7 | cargo-deny, gruppierter Dependabot, Gradle-Cache, Wrapper-Validierung, stillgelegten Workflow entfernt, Image-Digest; verwundbare/zurückgezogene Rust-Pakete aktualisiert | Koordinierte Updates B1–B5; Freigabe nur für spezifische LLVM-Ausnahme |
 | S8 | EXAMINE für IDLE | GreenMail lokal grün |
 | S9 | Fehlende RFC822.SIZE-Angabe als Protocol-Fehler; Grössenprüfung auch nach Abruf | Rust-Test und GreenMail lokal grün |
 | S10 | HTML-Allowlist über ammonia, Autor-CSS entfernt, auch bereits gespeicherte HTML-Inhalte vor Anzeige bereinigt | Rust-Phishing-Test grün |
-| S11 | Ein authentifizierter Snapshot- und IDLE-Socket je normalem Live-Zyklus; R2 verwirft fehlerhafte Sitzungen; GreenMail-Live-Sitzungstests | Implementiert inkl. R2; Geräteabnahme offen |
+| S11 | Ein authentifizierter Snapshot- und IDLE-Socket je normalem Live-Zyklus; R2 verwirft fehlerhafte Sitzungen; GreenMail-Live-Sitzungstests | Implementiert inkl. R2/F1; bei Budgetende ohne sauberen Socket neuer Sync statt IDLE; Geräteabnahme offen |
 | S12 | Prozessweite Keystore-Sperre, auch für Datenbankschlüssel und Reset | Implementiert; Android-Geräteabnahme offen |
 
 ### Review-Nachzügler aus PR #6
@@ -109,10 +109,18 @@ Live-Modus: alle ≤ 9 Min. ein Login für den Sync und einer für IDLE. Sync au
 | R2 | Fehlerhafte BODYSTRUCTURE-Sitzung verworfen, neu verbunden und pro UID abgerufen (höchstens 50, gemeinsamer Gesamt-Timeout, UIDVALIDITY geprüft); GreenMail mit tiefer MIME-Mail, Rechnung und anschliessendem IDLE | Implementiert; GreenMail lokal grün |
 | R3 | Gmail-DKIM header.i=@From-Domain zusätzlich zu header.d; Tests für exakte Domain, fremde Identität, DMARC-Vorrang und Golden v4 | Implementiert; Unit- und Golden-Tests lokal grün |
 
+### Follow-ups aus PR #19
+
+| Punkt | Umsetzung und Verifikation | Status |
+| --- | --- | --- |
+| F1 | Optionales BODYSTRUCTURE-Budget: 15 Sekunden, maximal drei Neuverbindungen pro Snapshot; bekannte, fehlgeschlagene und ausgelassene UIDs pro UIDVALIDITY gespeichert. GreenMail mit 60 defekten Mails + Rechnung, zweiter Sync ohne Fallback; Store-Test | Implementiert; GreenMail-Test lokal grün |
+| F2 | Eigener Nicht-lesbar-Zustand (DB-Migration), keine Pole Position/Benachrichtigung, sichtbarer Listenhinweis; Golden v5 und JVM-Test | Implementiert; Rust-Golden lokal grün |
+| B1–B5 | Kotlin 2.5, AGP 8.13.2, compileSdk 36, WorkManager 2.12, SQLDelight 2.4.1 mit Migrationsverifikation, UniFFI 0.33, gruppierte Updates und Cache | Implementiert; Plattform-Abnahme über CI |
+
 ### Abweichungen und verbleibende Abnahme
 
 - S1: Unknown sperrt sensible Hervorhebungen genauso wie Fail (Auftrag für diesen Branch). Ein nicht passender oberster Authentication-Results-Header wird niemals durch einen tieferen ersetzt. Gmail-DKIM akzeptiert mit R3 auch die exakt ausgerichtete Domain-Identität header.i=@From-Domain. DMARC hat Vorrang. GMX-authserv-id bleibt bewusst unkonfiguriert.
-- S2: imap-proto 0.17.0 parst rekursiv vor dem Anwendungscode. Deshalb lokale, lizenzierte Version mit enger Tiefenbegrenzung und separatem BODYSTRUCTURE-Abruf. R1 erhält bei Header-Paniken einen signalfreien Platzhalter. R2 isoliert fehlerhafte BODYSTRUCTUREs per UID und verwirft jede fehlerhafte Sitzung; nur betroffene bzw. wegen der 50er-Grenze nicht erneut abgefragte Nachrichten können ihre Anhangsnamen verlieren. Der Header-Abruf bleibt getrennt.
+- S2: imap-proto 0.17.0 parst rekursiv vor dem Anwendungscode. Deshalb lokale, lizenzierte Version mit enger Tiefenbegrenzung und separatem BODYSTRUCTURE-Abruf. R1 erhält bei Header-Paniken einen signalfreien Platzhalter. R2 und F1 isolieren fehlerhafte BODYSTRUCTUREs per UID und verwerfen jede fehlerhafte Sitzung. Maximal drei Neuverbindungen und 15 Sekunden Budget für optionale Strukturen (innerhalb des 45-Sekunden-Gesamt-Timeouts). Die Header bleiben erhalten, auch wenn Anhangsnamen fehlen; erfolglose und ausgelassene UIDs werden bis UIDVALIDITY-Wechsel nicht erneut angefragt. F2 verhindert die Hervorhebung unlesbarer Header.
 - S6: Demo-Code bleibt für den expliziten Startparameter verfügbar.
 - S7: Gradle-Dependency-Verification (Prüfsummen aller Artefakte) und ein separater Gradle-Vulnerability-Scan bleiben zusätzlich zum beauftragten Wrapper- und Rust-Check offen.
 - S9: Fehlende Grösse führt zum Protocol-Fehler. Auf die partielle Anfrage wird verzichtet, da GreenMail 2.1.3 diese für den bestehenden Multipart-Test nicht zuverlässig beantwortet. Die deklarierte und die tatsächlich geladene Grösse werden begrenzt.

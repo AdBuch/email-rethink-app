@@ -16,4 +16,4 @@ kotlin {
     }
 }
 
-android { namespace = "ch.emailrethink.classify"; compileSdk = 35; defaultConfig { minSdk = 29 } }
+android { namespace = "ch.emailrethink.classify"; compileSdk = 36; defaultConfig { minSdk = 29 } }

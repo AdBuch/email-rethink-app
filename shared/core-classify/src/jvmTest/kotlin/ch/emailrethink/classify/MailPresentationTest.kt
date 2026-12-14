@@ -11,11 +11,24 @@ class MailPresentationTest {
         val classified = demoMailbox(10_000).map {
             classifyMail(it.header.senderAddress, it.header.subject, it.body, it.header.signals)
         }
-        assertEquals(MailCategory.entries.toSet(), classified.map { it.category }.toSet())
+        assertEquals(MailCategory.entries.filter { it != MailCategory.UNREADABLE }.toSet(), classified.map { it.category }.toSet())
         assertEquals("482913", classified.first { it.category == MailCategory.CODE }.extractedCode)
         assertEquals(7, classified.count(MailboxSection.ALL::includes))
         assertEquals(1, classified.count(MailboxSection.NEWSLETTERS::includes))
         assertFalse(MailboxSection.POLE.includes(classified.first { it.category == MailCategory.NEWSLETTER }))
+    }
+
+    @Test
+    fun unreadableHeaderIsVisibleButNeverOnPoleOrNotified() {
+        val classification = classifyMail(null, "Nachricht nicht lesbar",
+            ch.emailrethink.transport.MailBody("Ihr Code lautet 123456", null),
+            ch.emailrethink.transport.HeaderSignals(headerUnreadable = true))
+        assertEquals(MailCategory.UNREADABLE, classification.category)
+        assertTrue(MailboxSection.ALL.includes(classification))
+        assertFalse(MailboxSection.POLE.includes(classification))
+        assertFalse(classification.notificationEligible)
+        assertFalse(classification.copy(onPole = true).notificationEligible)
+        assertEquals(null, classification.extractedCode)
     }
 
     @Test

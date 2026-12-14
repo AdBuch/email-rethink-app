@@ -1,6 +1,8 @@
 package ch.emailrethink.transport
 
-import ch.emailrethink.transport.rust.HeaderSignals as RustHeaderSignals
+import ch.emailrethink.transport.rust.KnownBodyStructure as RustKnownBodyStructure
+import ch.emailrethink.transport.rust.KnownBodyStructures as RustKnownBodyStructures
+import ch.emailrethink.transport.rust.BodyStructureState as RustBodyStructureState
 import ch.emailrethink.transport.rust.ImapAccount
 import ch.emailrethink.transport.rust.MailException
 import ch.emailrethink.transport.rust.fetchBody as rustFetchBody
@@ -10,15 +12,15 @@ import ch.emailrethink.transport.rust.waitForInboxChange as rustWaitForInboxChan
 
 /** JVM-Adapter für Android und Desktop: delegiert an den gemeinsamen Rust-Kern (UniFFI, ADR-006). */
 class RustMailTransport : MailTransport {
-    override suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int): InboxSnapshot =
+    override suspend fun fetchInbox(account: ImapAccountConfig, secret: String, limit: Int, known: KnownBodyStructures?): InboxSnapshot =
         translatingErrors {
-            val snapshot = rustFetchInbox(account.toRust(), secret, limit.toUInt())
+            val snapshot = rustFetchInbox(account.toRust(), secret, limit.toUInt(), known?.toRust())
             snapshot.toKotlin()
         }
 
-    override suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int): LiveInboxConnection =
+    override suspend fun openLiveInbox(account: ImapAccountConfig, secret: String, limit: Int, known: KnownBodyStructures?): LiveInboxConnection =
         translatingErrors {
-            val native = ch.emailrethink.transport.rust.openLiveInbox(account.toRust(), secret, limit.toUInt())
+            val native = ch.emailrethink.transport.rust.openLiveInbox(account.toRust(), secret, limit.toUInt(), known?.toRust())
             try {
                 val loaded = native.snapshot().toKotlin()
                 object : LiveInboxConnection {
@@ -52,10 +54,19 @@ class RustMailTransport : MailTransport {
                             it.signals.listUnsubscribe, it.signals.listId, it.signals.precedence,
                             it.signals.autoSubmitted, it.signals.attachmentNames,
                             SenderAuth.entries.first { auth -> auth.name.equals(it.signals.senderAuth.name, ignoreCase = true) },
+                            it.signals.headerUnreadable,
                         ),
+                        bodyStructureState = BodyStructureState.entries.first { state -> state.name.equals(it.bodyStructureState.name, ignoreCase = true) },
                     )
                 },
             )
+
+    private fun KnownBodyStructures.toRust() = RustKnownBodyStructures(uidValidity.toUInt(),
+        entries.map { entry ->
+            RustKnownBodyStructure(entry.uid.toUInt(), RustBodyStructureState.entries.first {
+                it.name.equals(entry.state.name, ignoreCase = true)
+            }, entry.attachmentNames)
+        })
 
     private fun RustIdleOutcome.toKotlin() = when (this) {
         RustIdleOutcome.CHANGED -> IdleOutcome.Changed

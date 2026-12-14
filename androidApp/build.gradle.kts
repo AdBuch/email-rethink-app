@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "ch.emailrethink.android"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "ch.emailrethink.android"
         minSdk = 29
@@ -34,5 +34,5 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.3.2")
     implementation("androidx.compose.ui:ui:1.7.8")
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 }

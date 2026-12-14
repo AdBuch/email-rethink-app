@@ -9,6 +9,7 @@ import ch.emailrethink.transport.MailBody
 import ch.emailrethink.classify.MailCategory
 import ch.emailrethink.classify.MailClassification
 import ch.emailrethink.transport.MailHeader
+import ch.emailrethink.transport.BodyStructureState
 import java.util.Properties
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,6 +72,45 @@ class InboxStoreTest {
             "auto-generated", listOf("1:Rechnung.pdf", "Zürich.pkpass"))
         store.applySnapshot(account.id, snapshot(7, header(1, "Ausgabe").copy(signals = signals)))
         assertEquals(signals, store.inbox(account.id, 50).single().signals)
+    }
+
+    @Test
+    fun bodystructureCacheGiltNurFuerDieGespeicherteUidValidity() {
+        val store = newStore()
+        val invoice = header(1, "Rechnung").copy(
+            signals = HeaderSignals(attachmentNames = listOf("rechnung.pdf")),
+            bodyStructureState = BodyStructureState.Loaded,
+        )
+        val failed = header(2, "Tief").copy(bodyStructureState = BodyStructureState.Unavailable)
+        val empty = header(3, "Text").copy(bodyStructureState = BodyStructureState.Loaded)
+        store.applySnapshot(account.id, snapshot(7, invoice, failed, empty, header(4, "Noch offen")))
+        val known = assertNotNull(store.knownBodyStructures(account.id))
+        assertEquals(7L, known.uidValidity)
+        assertEquals(listOf(3L, 2L, 1L), known.entries.map { it.uid })
+        assertEquals(BodyStructureState.Unavailable, known.entries.first { it.uid == 2L }.state)
+        assertEquals(listOf("rechnung.pdf"), known.entries.first { it.uid == 1L }.attachmentNames)
+        store.applySnapshot(account.id, snapshot(8, header(1, "Neu")))
+        assertEquals(8L, store.knownBodyStructures(account.id)?.uidValidity)
+        assertEquals(emptyList(), store.knownBodyStructures(account.id)?.entries)
+        store.close()
+    }
+
+    @Test
+    fun nichtLesbarerHeaderVerwirftKlassifikationscacheUndBleibtGespeichert() {
+        val store = newStore()
+        val normal = header(1, "Nachricht nicht lesbar")
+        store.applySnapshot(account.id, snapshot(7, normal))
+        val id = store.inbox(account.id, 50).single().id
+        fun classify() = store.getOrClassify(id, 5) { entry, _ ->
+            if (entry.signals.headerUnreadable) MailClassification(MailCategory.UNREADABLE, "Kopfzeilen", onPole = false)
+            else MailClassification(MailCategory.IMPORTANT, "Normal", onPole = true)
+        }
+        assertEquals(true, classify()?.onPole)
+        store.applySnapshot(account.id, snapshot(7, normal.copy(signals = HeaderSignals(headerUnreadable = true))))
+        assertEquals(true, store.inbox(account.id, 50).single().signals.headerUnreadable)
+        assertEquals(MailCategory.UNREADABLE, classify()?.category)
+        assertEquals(false, classify()?.onPole)
+        store.close()
     }
 
     @Test
@@ -166,22 +206,36 @@ class InboxStoreTest {
     }
 
     @Test
-    fun migrationVonVersionEinsErhaeltNachrichtenUndLegtCacheAn() {
-        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
-        // Old schema contained no header-signal columns or cache.
-        driver.execute(null, "CREATE TABLE message (id TEXT NOT NULL PRIMARY KEY)", 0)
-        driver.execute(null, "INSERT INTO message (id) VALUES ('alt')", 0)
-        MailDatabase.Schema.migrate(driver, 1L, MailDatabase.Schema.version)
-        val database = MailDatabase(driver)
-        assertEquals(4L, MailDatabase.Schema.version)
-        val original = driver.executeQuery(null, "SELECT id, attachment_names FROM message", { cursor ->
-            check(cursor.next().value)
-            QueryResult.Value(cursor.getString(0) to cursor.getString(1))
-        }, 0).value
-        assertEquals("alt" to "", original)
-        database.mailQueries.upsertClassification("alt", "IMPORTANT", "Grund", null, 1L, 1L)
-        assertEquals("Grund", database.mailQueries.selectClassification("alt").executeAsOne().reason)
-        driver.close()
+    fun migrationVonJederVersionErhaeltEchteNachrichtenUndInhalte() {
+        val baseline = java.io.File("src/commonMain/sqldelight/databases/1.db")
+        assertEquals(6L, MailDatabase.Schema.version)
+        for (oldVersion in 1L until MailDatabase.Schema.version) {
+            val file = java.io.File.createTempFile("mail-migration-", ".db")
+            baseline.copyTo(file, overwrite = true)
+            val driver = JdbcSqliteDriver("jdbc:sqlite:${file.absolutePath}")
+            try {
+                driver.execute(null, "INSERT INTO account(id,email,transport_kind) VALUES ('alt','alt@example.org','imap')", 0)
+                driver.execute(null, "INSERT INTO folder(id,account_id,remote_name,display_name,uid_validity) VALUES ('alt:INBOX','alt','INBOX','Posteingang',7)", 0)
+                driver.execute(null, "INSERT INTO message(id,folder_id,remote_uid,subject) VALUES ('alt:INBOX:7:1','alt:INBOX',1,'Alt')", 0)
+                driver.execute(null, "INSERT INTO message_body(message_id,text_content,fetched_at) VALUES ('alt:INBOX:7:1','Text',1)", 0)
+                if (oldVersion > 1) MailDatabase.Schema.migrate(driver, 1L, oldVersion)
+                MailDatabase.Schema.migrate(driver, oldVersion, MailDatabase.Schema.version)
+                val store = InboxStore(MailDatabase(driver), driver)
+                val entry = store.inbox("alt", 50).single()
+                assertEquals("Alt", entry.subject)
+                assertEquals(7L, entry.uidValidity)
+                assertEquals("Text", store.body(entry.id)?.text)
+                assertEquals(false, entry.signals.headerUnreadable)
+                assertEquals(emptyList(), store.knownBodyStructures("alt")?.entries)
+                assertEquals(MailCategory.IMPORTANT,
+                    store.getOrClassify(entry.id, 5) { _, _ ->
+                        MailClassification(MailCategory.IMPORTANT, "Neu", onPole = true)
+                    }?.category)
+            } finally {
+                driver.close()
+                file.delete()
+            }
+        }
     }
 
     @Test

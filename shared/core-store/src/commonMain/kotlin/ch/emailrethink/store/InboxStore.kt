@@ -4,6 +4,9 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import ch.emailrethink.store.db.MailDatabase
 import ch.emailrethink.transport.InboxSnapshot
+import ch.emailrethink.transport.BodyStructureState
+import ch.emailrethink.transport.KnownBodyStructure
+import ch.emailrethink.transport.KnownBodyStructures
 import ch.emailrethink.transport.HeaderSignals
 import ch.emailrethink.transport.SenderAuth
 import ch.emailrethink.transport.MailBody
@@ -109,7 +112,8 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                         previous.sender_address != header.senderAddress || previous.subject != header.subject ||
                         previous.list_unsubscribe != signals.listUnsubscribe || previous.list_id != signals.listId ||
                         previous.precedence != signals.precedence || previous.auto_submitted != signals.autoSubmitted ||
-                        previous.attachment_names != names || previous.sender_auth != signals.senderAuth.name
+                        previous.attachment_names != names || previous.sender_auth != signals.senderAuth.name ||
+                        (previous.header_unreadable != 0L) != signals.headerUnreadable
                     )) {
                     queries.deleteClassification(id)
                 }
@@ -131,9 +135,24 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                     auto_submitted = header.signals.autoSubmitted,
                     attachment_names = names,
                     sender_auth = signals.senderAuth.name,
+                    body_structure_state = header.bodyStructureState.name,
+                    header_unreadable = if (signals.headerUnreadable) 1L else 0L,
                 )
             }
         }
+    }
+
+    /** Persist both positive and negative attachment metadata for this mailbox generation. */
+    fun knownBodyStructures(accountId: String): KnownBodyStructures? {
+        val validity = queries.selectFolder(accountId, INBOX).executeAsOneOrNull()?.uid_validity
+            ?: return null
+        val entries = queries.selectInbox(accountId, INBOX, 200L).executeAsList().mapNotNull { row ->
+            val state = BodyStructureState.entries.firstOrNull { it.name == row.body_structure_state }
+                ?: BodyStructureState.Pending
+            if (state == BodyStructureState.Pending) null
+            else KnownBodyStructure(row.remote_uid, state, decodeAttachmentNames(row.attachment_names))
+        }
+        return KnownBodyStructures(validity, entries)
     }
 
     /** An empty but already synchronised inbox still has a snapshot. */
@@ -154,7 +173,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                 receivedAtEpochSeconds = it.received_at ?: 0L,
                 seen = it.is_read != 0L,
                 signals = HeaderSignals(it.list_unsubscribe, it.list_id, it.precedence,
-                    it.auto_submitted, decodeAttachmentNames(it.attachment_names), senderAuth(it.sender_auth)),
+                    it.auto_submitted, decodeAttachmentNames(it.attachment_names), senderAuth(it.sender_auth), it.header_unreadable != 0L),
             )
         }
 
@@ -199,7 +218,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
             row.id, row.remote_uid, row.uid_validity ?: 0L, row.sender, row.sender_address, row.subject,
             row.received_at ?: 0L, row.is_read != 0L,
             HeaderSignals(row.list_unsubscribe, row.list_id, row.precedence, row.auto_submitted,
-                decodeAttachmentNames(row.attachment_names), senderAuth(row.sender_auth)),
+                decodeAttachmentNames(row.attachment_names), senderAuth(row.sender_auth), row.header_unreadable != 0L),
         )
         val result = classifier(entry, body(messageId))
         queries.upsertClassification(
