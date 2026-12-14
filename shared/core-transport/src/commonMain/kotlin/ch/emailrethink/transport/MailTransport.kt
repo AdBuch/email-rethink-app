@@ -9,6 +9,7 @@ enum class SenderAuth { Pass, Fail, Unknown }
 
 enum class BodyStructureState { Pending, Loaded, Unavailable }
 
+/** Pending entries are included only after the retry allowance is exhausted. */
 data class KnownBodyStructure(val uid: Long, val state: BodyStructureState, val attachmentNames: List<String>)
 data class KnownBodyStructures(val uidValidity: Long, val entries: List<KnownBodyStructure>)
 

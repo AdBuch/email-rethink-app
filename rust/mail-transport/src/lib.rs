@@ -53,8 +53,8 @@ pub struct HeaderSignals {
     pub header_unreadable: bool,
 }
 
-/// Cache status of optional attachment metadata. Unavailable includes UIDs
-/// skipped when the fallback budget was exhausted; retry only on UIDVALIDITY reset.
+/// Cache status of optional attachment metadata. Pending denotes retryable or
+/// budget-skipped work; Unavailable denotes a UID-specific structural failure.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
 pub enum BodyStructureState {
     #[default]
@@ -65,6 +65,7 @@ pub enum BodyStructureState {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct KnownBodyStructure {
+    // A cached Pending entry means the caller has exhausted its retry allowance.
     pub uid: u32,
     pub state: BodyStructureState,
     pub attachment_names: Vec<String>,

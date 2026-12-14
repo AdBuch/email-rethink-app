@@ -138,6 +138,9 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
                     body_structure_state = header.bodyStructureState.name,
                     header_unreadable = if (signals.headerUnreadable) 1L else 0L,
                 )
+                if (header.bodyStructureState == BodyStructureState.Pending) {
+                    queries.incrementStructureAttempts(id)
+                }
             }
         }
     }
@@ -149,7 +152,7 @@ class InboxStore(private val database: MailDatabase, private val driver: SqlDriv
         val entries = queries.selectInbox(accountId, INBOX, 200L).executeAsList().mapNotNull { row ->
             val state = BodyStructureState.entries.firstOrNull { it.name == row.body_structure_state }
                 ?: BodyStructureState.Pending
-            if (state == BodyStructureState.Pending) null
+            if (state == BodyStructureState.Pending && row.body_structure_attempts < 3L) null
             else KnownBodyStructure(row.remote_uid, state, decodeAttachmentNames(row.attachment_names))
         }
         return KnownBodyStructures(validity, entries)

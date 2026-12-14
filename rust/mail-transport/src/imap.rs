@@ -290,7 +290,9 @@ pub(crate) async fn read_snapshot(
     )
     .await
     .unwrap_or(Err(MailError::Timeout))?;
+    let mut exhausted = std::collections::HashSet::new();
     if let Some(known) = known.filter(|known| known.uid_validity == snapshot.uid_validity) {
+        exhausted.extend(known.entries.iter().filter(|entry| entry.state == BodyStructureState::Pending).map(|entry| entry.uid));
         let cached: std::collections::HashMap<_, _> = known
             .entries
             .iter()
@@ -316,16 +318,9 @@ pub(crate) async fn read_snapshot(
         password,
         options,
         structure_deadline,
+        &exhausted,
     )
     .await;
-    // Suppress even unattempted UIDs after budget exhaustion. Otherwise every
-    // sync would retry the same hostile batch indefinitely. UIDVALIDITY resets
-    // the cache; ordinary headers (including flags and auth) still refresh.
-    for header in &mut snapshot.headers {
-        if header.body_structure_state == BodyStructureState::Pending {
-            header.body_structure_state = BodyStructureState::Unavailable;
-        }
-    }
     Ok((session, snapshot))
 }
 
@@ -382,12 +377,13 @@ async fn enrich_structures(
     password: &str,
     options: &Options,
     deadline: Instant,
+    exhausted: &std::collections::HashSet<u32>,
 ) -> Option<ImapSession> {
     let mut pending: Vec<usize> = snapshot
         .headers
         .iter()
         .enumerate()
-        .filter(|(_, header)| header.body_structure_state == BodyStructureState::Pending)
+        .filter(|(_, header)| header.body_structure_state == BodyStructureState::Pending && !exhausted.contains(&header.uid))
         .map(|(index, _)| index)
         .collect();
     if pending.is_empty() {
@@ -433,8 +429,10 @@ async fn enrich_structures(
         let active = clean.as_mut().unwrap();
         match timeout_at(deadline, fetch_structures(active, &header.uid.to_string())).await {
             Ok(Ok(structures)) => apply_attachment_names(header, &structures),
-            _ => {
-                header.body_structure_state = BodyStructureState::Unavailable;
+            failure => {
+                if matches!(failure, Ok(Err(MailError::Protocol))) {
+                    header.body_structure_state = BodyStructureState::Unavailable;
+                }
                 // Never reuse a parser after error or cancellation.
                 clean = None;
             }
