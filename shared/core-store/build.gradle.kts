@@ -24,8 +24,8 @@ kotlin {
         }
         androidMain.dependencies {
             implementation("app.cash.sqldelight:android-driver:2.4.1")
-            implementation("net.zetetic:sqlcipher-android:4.21.0@aar")
-            implementation("androidx.sqlite:sqlite:2.4.0")
+            implementation("net.zetetic:sqlcipher-android:4.22.0@aar")
+            implementation("androidx.sqlite:sqlite:2.7.1")
         }
         iosMain.dependencies {
             implementation("app.cash.sqldelight:native-driver:2.4.1")
