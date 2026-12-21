@@ -91,12 +91,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: false
-      - name: Android SDK 36
+      - name: Android SDK 37
         run: |
-          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print -quit)"
             test -n "$SDKMANAGER"
-            "$SDKMANAGER" "platforms;android-36"
+            "$SDKMANAGER" "platforms;android-37"
           fi
       - name: Gradle-Wrapper-Prüfsumme
         run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check

@@ -12,6 +12,11 @@ pub(crate) fn connector(options: &Options) -> Result<TlsConnector, MailError> {
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     add_test_roots(&mut roots, options)?;
 
+    // ring bleibt bewusst der Krypto-Anbieter (Review W4: Cross-Compile für Android/iOS
+    // ohne CMake/C-Toolchain). rustls markiert ihn seit 0.23.47 als veraltet, weil er
+    // keinen Post-Quanten-Schlüsselaustausch (X25519MLKEM768) bietet. Der Wechsel auf
+    // aws-lc-rs ist als eigene Entscheidung offen; bis dahin klassisches ECDHE.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

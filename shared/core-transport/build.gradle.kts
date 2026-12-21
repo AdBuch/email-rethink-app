@@ -113,7 +113,7 @@ kotlin {
 
 android {
     namespace = "ch.emailrethink.transport"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig { minSdk = 29 }
     sourceSets["main"].jniLibs.srcDir(rustJniLibsDir)
 }
