@@ -93,11 +93,16 @@ jobs:
           cache-read-only: false
       - name: Android SDK 37
         run: |
-          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
+          # Paketname je nach SDK-Stand "android-37" oder mit Unterversion ("android-37.0").
+          if ! ls -d "$ANDROID_HOME"/platforms/android-37* >/dev/null 2>&1; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f -print -quit)"
             test -n "$SDKMANAGER"
-            "$SDKMANAGER" "platforms;android-37"
+            PKG="$("$SDKMANAGER" --list 2>/dev/null | grep -oE 'platforms;android-37[^ |]*' | sort -u | head -n 1)"
+            echo "Plattformpaket: ${PKG:-keins gefunden}"
+            test -n "$PKG"
+            yes | "$SDKMANAGER" "$PKG" >/dev/null
           fi
+          ls -d "$ANDROID_HOME"/platforms/android-37*
       - name: Gradle-Wrapper-Prüfsumme
         run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
       - name: Rust-Targets und cargo-ndk
