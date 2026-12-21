@@ -6,7 +6,12 @@ plugins {
 
 android {
     namespace = "ch.emailrethink.android"
-    compileSdk = 37
+    // Compose UI 1.13 verlangt API 37.1 (Unterversion); nur das Kompilierziel.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     defaultConfig {
         applicationId = "ch.emailrethink.android"
         minSdk = 29
