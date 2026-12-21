@@ -1,3 +1,3 @@
 plugins { kotlin("multiplatform"); id("com.android.library") }
 kotlin { androidTarget(); iosArm64(); iosSimulatorArm64() }
-android { namespace = "ch.emailrethink.extract"; compileSdk = 36; defaultConfig { minSdk = 29 } }
+android { namespace = "ch.emailrethink.extract"; compileSdk = 37; defaultConfig { minSdk = 29 } }

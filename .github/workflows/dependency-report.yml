@@ -1,0 +1,26 @@
+name: Dependency-Report
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Gradle-Abhängigkeiten und OSV-Schwachstellen
+        run: python3 .github/scripts/dependency_report.py
+      - name: Rust-Toolchain und Crates
+        if: always()
+        working-directory: rust/mail-transport
+        run: |
+          echo "Rust stabil: $(curl -fsS https://static.rust-lang.org/dist/channel-rust-stable.toml | grep -A1 '^\[pkg.rust\]' | grep -o -m1 '[0-9]\+\.[0-9]\+\.[0-9]\+')"
+          echo "Rust gepinnt: $(grep channel rust-toolchain.toml)"
+          rustup show active-toolchain || rustup toolchain install
+          echo "cargo-ndk neueste: $(curl -fsS -A email-rethink https://crates.io/api/v1/crates/cargo-ndk | python3 -c 'import json,sys;print(json.load(sys.stdin)["crate"]["max_stable_version"])')"
+          # Zeigt nur, was ein cargo update ändern würde; Dependabot setzt es um.
+          cargo update --dry-run 2>&1 | tail -n 60
